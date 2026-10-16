@@ -122,8 +122,18 @@ jobs:
             export CC=/usr/bin/clang
           fi
 
-          cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DDOCS=FALSE ..
+          # The benchmark harness only builds in Release
+          BENCH=""
+          if [ "${{ matrix.build_type }}" = "Release" ]; then
+            BENCH="-Dbenchmark=ON"
+          fi
+
+          cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DDOCS=FALSE $BENCH ..
            make -j$(nproc)
+
+      - name: Benchmark harness tests
+        if: matrix.build_type == 'Release'
+        run: BENCH_BUILD_DIR=$GITHUB_WORKSPACE/build ./benchmarks/test_compare.sh
 
       - name: Create test user
         run: |
