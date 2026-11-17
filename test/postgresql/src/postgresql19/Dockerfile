@@ -28,17 +28,17 @@ FROM rockylinux/rockylinux:10
 
 LABEL maintainer="Jesper Pedersen <jesperpedersen.db@gmail.com>"
 
-LABEL summary="PostgreSQL 17" \
-      description="PostgreSQL 17"
+LABEL summary="PostgreSQL 19" \
+      description="PostgreSQL 19"
 
-ENV PGVERSION="17"
+ENV PGVERSION="19"
 ENV PGROOT="/usr/pgsql-${PGVERSION}"
 
 RUN rpm -Uvh https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
 RUN dnf -y install --nogpgcheck --allowerasing https://download.postgresql.org/pub/repos/yum/reporpms/EL-10-x86_64/pgdg-redhat-repo-latest.noarch.rpm
 # The PGDG aarch64 repositories are signed with a separate per-architecture key
 # (PGDG-RPM-GPG-KEY-AARCH64-RHEL) that the repo RPM does not install, so on
-# aarch64 `dnf makecache` and the postgresql17 install fail with "Signing key
+# aarch64 `dnf makecache` and the postgresql19 install fail with "Signing key
 # not found". Import it and add it to gpgkey= so GPG checking stays enabled on
 # both architectures (a harmless extra trusted key on x86_64). See #965.
 RUN curl -so /etc/pki/rpm-gpg/PGDG-RPM-GPG-KEY-AARCH64-RHEL https://download.postgresql.org/pub/repos/yum/keys/PGDG-RPM-GPG-KEY-AARCH64-RHEL && \
@@ -50,7 +50,7 @@ RUN dnf install -y dnf-plugins-core
 RUN dnf config-manager --set-enabled crb
 RUN dnf makecache
 RUN dnf -y install procps wget iputils net-tools
-RUN dnf -y install postgresql17 postgresql17-server postgresql17-contrib postgresql17-libs
+RUN dnf -y install postgresql19 postgresql19-server postgresql19-contrib postgresql19-libs
 RUN dnf --nogpgcheck clean all
 
 WORKDIR /

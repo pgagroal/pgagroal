@@ -104,12 +104,16 @@ jobs:
       - name: Install PostgreSQL
         run: |
           dnf install -y https://download.postgresql.org/pub/repos/yum/reporpms/EL-10-x86_64/pgdg-redhat-repo-latest.noarch.rpm
-          dnf -qy module disable postgresql 2>/dev/null || true
-          dnf install -y postgresql17 postgresql17-server postgresql17-contrib postgresql17-libs postgresql17-devel
+
+          # Disable all PGDG repos to prevent metadata sync failures for older PG versions on EL-10
+          dnf config-manager --set-disabled pgdg* || true
+          dnf config-manager --set-enabled pgdg19
+
+          dnf install -y postgresql19 postgresql19-server postgresql19-contrib postgresql19-libs postgresql19-devel
 
       - name: Set Env Path Variable for PostgreSQL
         run: |
-          echo "PATH=/usr/pgsql-17/bin:$PATH" >> $GITHUB_ENV
+          echo "PATH=/usr/pgsql-19/bin:$PATH" >> $GITHUB_ENV
           echo $PATH
 
       - name: Build Project
@@ -139,7 +143,7 @@ jobs:
           chown -R runner:runner /tmp/pgagroal-test
 
           # Build the test command with appropriate env vars
-          TEST_ENV="export PATH=/usr/pgsql-17/bin:\$PATH"
+          TEST_ENV="export PATH=/usr/pgsql-19/bin:\$PATH"
 
           if [ "${{ matrix.compiler }}" = "clang" ] && [ "${{ matrix.build_type }}" = "Debug" ]; then
             TEST_ENV="$TEST_ENV && export LLVM_PROFILE_FILE='/tmp/pgagroal-test/coverage/code-%p.profraw'"
@@ -190,7 +194,7 @@ jobs:
     env:
       PGAGROAL_ROOT: ${{ github.workspace }}
       BUILD_DIR: ${{ github.workspace }}/build
-      POSTGRESQL_VERSION: "@17"
+      POSTGRESQL_VERSION: "@19"
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -289,8 +293,8 @@ jobs:
               bash \
               sudo \
               cmake \
-              postgresql17-server \
-              postgresql17-contrib \
+              postgresql19-server \
+              postgresql19-contrib \
               zstd \
               liblz4 \
               bzip2 \

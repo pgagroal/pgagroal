@@ -1,6 +1,6 @@
-# pgagroal-test-postgresql17
+# pgagroal-test-postgresql19
 
-This project contains the PostgreSQL 17 image for pgagroal testing.
+This project contains the PostgreSQL 19 image for pgagroal testing.
 
 ## Getting Started
 
@@ -13,32 +13,32 @@ This project contains the PostgreSQL 17 image for pgagroal testing.
 ```bash
 # podman can be replaced with docker
 # Run, and register the container under postgresql-primary
-podman run -p 5432:5432 --name pgagroal-test-postgresql17 -d \
+podman run -p 5432:5432 --name pgagroal-test-postgresql19 -d \
 -e PG_DATABASE=mydb \
 -e PG_USER_NAME=myuser \
 -e PG_USER_PASSWORD=password \
 -e PG_REPL_USER_NAME=repl \
 -e PG_REPL_PASSWORD=password \
 -e PG_LOG_LEVEL=debug5 \
-pgagroal-test-postgresql17-rocky10
+pgagroal-test-postgresql19-rocky10
 
-# psql to pgagroal-test-postgresql17
+# psql to pgagroal-test-postgresql19
 psql -h localhost -p 5432 -U myuser mydb
 
-# Shell to pgagroal-test-postgresql17
-podman exec -it pgagroal-test-postgresql17 /usr/bin/bash
+# Shell to pgagroal-test-postgresql19
+podman exec -it pgagroal-test-postgresql19 /usr/bin/bash
 
-# Get the IP address of the pgagroal-test-postgresql17 container; if empty use host IP address
-podman inspect --format='{{.NetworkSettings.IPAddress}}' pgagroal-test-postgresql17
+# Get the IP address of the pgagroal-test-postgresql19 container; if empty use host IP address
+podman inspect --format='{{.NetworkSettings.IPAddress}}' pgagroal-test-postgresql19
 
 # Start the container
-podman start pgagroal-test-postgresql17
+podman start pgagroal-test-postgresql19
 
 # Stop the container
-podman stop pgagroal-test-postgresql17
+podman stop pgagroal-test-postgresql19
 
 # Remove the container
-podman rm pgagroal-test-postgresql17
+podman rm pgagroal-test-postgresql19
 ```
 
 ## Configuration

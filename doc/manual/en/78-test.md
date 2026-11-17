@@ -12,12 +12,12 @@ This document explains how to run the pgagroal test suite, generate code coverag
 
 ### Containerized
 
-The `check.sh` script is the main and recommended way to run the pgagroal test suite. It works on any system with Docker or Podman (Linux, macOS, FreeBSD, Windows/WSL2). It automatically builds a PostgreSQL 17 container, sets up the test environment, runs all tests, and generates coverage reports and logs. No local PostgreSQL installation is required.
+The `check.sh` script is the main and recommended way to run the pgagroal test suite. It works on any system with Docker or Podman (Linux, macOS, FreeBSD, Windows/WSL2). It automatically builds a PostgreSQL 19 container, sets up the test environment, runs all tests, and generates coverage reports and logs. No local PostgreSQL installation is required.
 
 **Key Features**
 
 - **No local PostgreSQL required**: Uses Docker/Podman containers
-- **Consistent environment**: Same PostgreSQL version (17) across all systems
+- **Consistent environment**: Same PostgreSQL version (19) across all systems
 - **Automatic cleanup**: Containers are removed after tests
 - **Integrated coverage**: Coverage reports generated automatically
 - **Isolated testing**: No interference with local PostgreSQL installations
