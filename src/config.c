@@ -105,7 +105,7 @@ static void
 version(void)
 {
    printf("pgagroal-config %s\n", PGAGROAL_VERSION);
-   exit(1);
+   exit(0);
 }
 
 static void
