@@ -45,6 +45,7 @@
 /* system */
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -2795,6 +2796,11 @@ pgagroal_as_int(char* str, int* i)
    }
 
    if (*endptr != '\0')
+   {
+      goto error;
+   }
+
+   if (val > INT_MAX || val < INT_MIN)
    {
       goto error;
    }
