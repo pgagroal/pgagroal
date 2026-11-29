@@ -27,6 +27,7 @@
  *
  */
 #include <pgagroal.h>
+#include <gzip_compression.h>
 #include <mctf.h>
 #include <message.h>
 #include <utils.h>
@@ -337,5 +338,38 @@ MCTF_TEST(test_utils_extract_message_rejects_overlong_length)
 cleanup:
    pgagroal_free_message(extracted);
    free_wire_message(msg);
+   MCTF_FINISH();
+}
+
+MCTF_TEST_NEGATIVE(test_utils_gunzip_rejects_empty_and_truncated)
+{
+   unsigned char truncated_hdr[] = {0x1f, 0x8b, 0x08, 0x00};
+   unsigned char* gz = NULL;
+   size_t gz_size = 0;
+   char* out = NULL;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_gunzip_string(NULL, 0, &out), 1, cleanup, "NULL buffer must fail");
+   MCTF_ASSERT_PTR_NULL(out, cleanup, "out should remain NULL on NULL buffer");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_gunzip_string(truncated_hdr, 0, &out), 1, cleanup, "zero-length input must fail");
+   MCTF_ASSERT_PTR_NULL(out, cleanup, "out should remain NULL on zero-length input");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_gunzip_string(truncated_hdr, sizeof(truncated_hdr), &out), 1, cleanup, "truncated gzip header must fail");
+   MCTF_ASSERT_PTR_NULL(out, cleanup, "out should remain NULL on truncated gzip header");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_gzip_string("hello pgagroal", &gz, &gz_size), 0, cleanup, "gzip compression should succeed");
+   MCTF_ASSERT_PTR_NONNULL(gz, cleanup, "compressed buffer should be allocated");
+   MCTF_ASSERT(gz_size > 2, cleanup, "compressed size should exceed 2 bytes");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_gunzip_string(gz, gz_size - 2, &out), 1, cleanup, "truncated gzip stream must fail");
+   MCTF_ASSERT_PTR_NULL(out, cleanup, "out should remain NULL on truncated gzip stream");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_gunzip_string(gz, gz_size, &out), 0, cleanup, "valid gzip stream should decompress");
+   MCTF_ASSERT_PTR_NONNULL(out, cleanup, "decompressed string should be set");
+   MCTF_ASSERT_STR_EQ(out, "hello pgagroal", cleanup, "decompressed payload should match");
+
+cleanup:
+   free(out);
+   free(gz);
    MCTF_FINISH();
 }

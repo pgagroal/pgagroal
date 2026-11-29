@@ -34,6 +34,7 @@
 
 /* system */
 #include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,6 +135,16 @@ pgagroal_gunzip_string(unsigned char* compressed_buffer, size_t compressed_size,
    size_t chunk_size;
    size_t total_out = 0;
 
+   if (output_string != NULL)
+   {
+      *output_string = NULL;
+   }
+
+   if (compressed_buffer == NULL || compressed_size == 0 || compressed_size > UINT_MAX || output_string == NULL)
+   {
+      return 1;
+   }
+
    chunk_size = BUFFER_LENGTH;
 
    char* temp_buffer = (char*)malloc(chunk_size);
@@ -176,7 +187,7 @@ pgagroal_gunzip_string(unsigned char* compressed_buffer, size_t compressed_size,
 
       ret = inflate(&stream, Z_NO_FLUSH);
    }
-   while (ret == Z_OK || ret == Z_BUF_ERROR);
+   while (ret == Z_OK || (ret == Z_BUF_ERROR && stream.avail_out == 0));
 
    if (ret != Z_STREAM_END)
    {
