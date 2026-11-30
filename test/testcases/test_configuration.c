@@ -813,3 +813,14 @@ cleanup:
    pgagroal_json_destroy(res);
    MCTF_FINISH();
 }
+
+MCTF_TEST(test_configuration_reject_unrepresentable_int)
+{
+   pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_MAX_RETRIES, "2147483648");
+   pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_MAX_RETRIES, "4294967296");
+   pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_MAX_RETRIES, "-2147483649");
+   pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_MAX_RETRIES, "9223372036854775807");
+   pgagroal_test_assert_conf_set_ok(CONFIGURATION_ARGUMENT_MAX_RETRIES, "5");
+
+   MCTF_FINISH();
+}
