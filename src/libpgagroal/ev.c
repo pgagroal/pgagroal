@@ -1924,7 +1924,13 @@ ev_kqueue_io_handler(struct kevent* kev)
          if (kev->flags & EV_EOF)
          {
             pgagroal_log_debug("Connection closed on fd %d", watcher->fds.worker.rcv_fd);
-            rc = PGAGROAL_EVENT_RC_CONN_CLOSED;
+            /* As with io_uring, the pipeline reads what is left and then sees
+             * the close itself, so it can set the exit code */
+            watcher->cb(watcher);
+            if (kev->data == 0)
+            {
+               rc = PGAGROAL_EVENT_RC_CONN_CLOSED;
+            }
          }
          else
          {
