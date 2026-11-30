@@ -419,6 +419,10 @@ MCTF_TEST(test_configuration_accept_bytes)
    pgagroal_test_assert_conf_set_ok(CONFIGURATION_ARGUMENT_METRICS_CACHE_MAX_SIZE, "1g");
    pgagroal_test_assert_conf_set_ok(CONFIGURATION_ARGUMENT_METRICS_CACHE_MAX_SIZE, "1GB");
 
+   // Values above INT_MAX but within the unsigned range
+   pgagroal_test_assert_conf_set_ok(CONFIGURATION_ARGUMENT_METRICS_CACHE_MAX_SIZE, "2G");
+   pgagroal_test_assert_conf_set_ok(CONFIGURATION_ARGUMENT_METRICS_CACHE_MAX_SIZE, "3G");
+
    MCTF_FINISH();
 }
 
@@ -450,6 +454,99 @@ MCTF_TEST(test_configuration_reject_invalid_bytes)
    // Special characters
    pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_METRICS_CACHE_MAX_SIZE, "1 K");
 
+   // Unknown suffix and trailing characters
+   pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_METRICS_CACHE_MAX_SIZE, "1T");
+   pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_METRICS_CACHE_MAX_SIZE, "1K2");
+
+   // Values that do not fit in an unsigned int
+   pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_METRICS_CACHE_MAX_SIZE, "4G");
+   pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_METRICS_CACHE_MAX_SIZE, "4294967296");
+
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_configuration_as_bytes_values)
+{
+   unsigned int bytes = 0;
+   char digits[201];
+
+   // Valid values are converted exactly
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("1024", &bytes, 0), 0, cleanup, "1024 must parse");
+   MCTF_ASSERT_INT_EQ(bytes, 1024, cleanup, "1024 must stay 1024 bytes");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("0", &bytes, 1), 0, cleanup, "0 must parse");
+   MCTF_ASSERT_INT_EQ(bytes, 0, cleanup, "0 must stay 0 bytes");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("512B", &bytes, 0), 0, cleanup, "512B must parse");
+   MCTF_ASSERT_INT_EQ(bytes, 512, cleanup, "512B must stay 512 bytes");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("256K", &bytes, 0), 0, cleanup, "256K must parse");
+   MCTF_ASSERT_INT_EQ(bytes, 262144, cleanup, "256K must be 262144 bytes");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("1MB", &bytes, 0), 0, cleanup, "1MB must parse");
+   MCTF_ASSERT_INT_EQ(bytes, 1048576, cleanup, "1MB must be 1048576 bytes");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("2G", &bytes, 0), 0, cleanup, "2G must parse");
+   MCTF_ASSERT(bytes == 2147483648U, cleanup, "2G must be 2147483648 bytes");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("3G", &bytes, 0), 0, cleanup, "3G must parse");
+   MCTF_ASSERT(bytes == 3221225472U, cleanup, "3G must be 3221225472 bytes");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("4294967295", &bytes, 0), 0, cleanup, "UINT_MAX must parse");
+   MCTF_ASSERT(bytes == 4294967295U, cleanup, "UINT_MAX must be preserved");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("0001", &bytes, 0), 0, cleanup, "0001 must parse");
+   MCTF_ASSERT_INT_EQ(bytes, 1, cleanup, "leading zeros must be accepted");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("4194303K", &bytes, 0), 0, cleanup, "4194303K must parse");
+   MCTF_ASSERT(bytes == 4294966272U, cleanup, "4194303K must be 4294966272 bytes");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("4095M", &bytes, 0), 0, cleanup, "4095M must parse");
+   MCTF_ASSERT(bytes == 4293918720U, cleanup, "4095M must be 4293918720 bytes");
+
+   // An empty string keeps the default
+   bytes = 0;
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("", &bytes, 4096), 0, cleanup, "an empty string must be accepted");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "an empty string must keep the default");
+
+   // Invalid and overflowing values keep the default
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("1T", &bytes, 4096), 1, cleanup, "1T must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "1T must keep the default");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("1K2", &bytes, 4096), 1, cleanup, "1K2 must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "1K2 must keep the default");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("4G", &bytes, 4096), 1, cleanup, "4G must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "4G must keep the default");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("4294967296", &bytes, 4096), 1, cleanup, "4294967296 must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "4294967296 must keep the default");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("4194304K", &bytes, 4096), 1, cleanup, "4194304K must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "4194304K must keep the default");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("4096M", &bytes, 4096), 1, cleanup, "4096M must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "4096M must keep the default");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("1BK", &bytes, 4096), 1, cleanup, "1BK must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "1BK must keep the default");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("1KK", &bytes, 4096), 1, cleanup, "1KK must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "1KK must keep the default");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("1MBB", &bytes, 4096), 1, cleanup, "1MBB must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "1MBB must keep the default");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("1GBK", &bytes, 4096), 1, cleanup, "1GBK must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "1GBK must keep the default");
+
+   // A long numeric string must not overflow the parser
+   memset(digits, '9', 200);
+   digits[200] = '\0';
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes(digits, &bytes, 4096), 1, cleanup, "a 200-digit value must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup, "a 200-digit value must keep the default");
+
+cleanup:
    MCTF_FINISH();
 }
 
