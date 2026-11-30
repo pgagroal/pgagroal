@@ -62,6 +62,7 @@ static void transaction_periodic(void);
 static void start_mgt(struct event_loop* loop);
 static void shutdown_mgt(struct event_loop* loop);
 static void accept_cb(struct io_watcher* watcher);
+static void transaction_server_message(char kind, char* msg, int msglen, void* arg);
 
 static int slot;
 static char username[MAX_USERNAME_LENGTH];
@@ -79,6 +80,10 @@ static struct io_watcher io_mgt;
 static struct worker_io server_io;
 static bool io_watcher_active = false;
 static bool saw_rfq;
+/* The server hasn't answered the last client message with ReadyForQuery yet */
+static bool server_busy;
+/* Kind of the last complete server message in the current chunk */
+static char last_server_kind;
 
 struct pipeline
 transaction_pipeline(void)
@@ -111,6 +116,7 @@ transaction_start(struct event_loop* loop, struct worker_io* w)
 
    config = (struct main_configuration*)shmem;
    saw_rfq = false;
+   server_busy = false;
 
    slot = -1;
    memcpy(&username[0], config->connections[w->slot].username, MAX_USERNAME_LENGTH);
@@ -171,7 +177,7 @@ transaction_stop(struct event_loop* loop, struct worker_io* w)
       config = (struct main_configuration*)shmem;
 
       /* We are either in 'X' or the client terminated (consider cancel query) */
-      if (in_tx)
+      if (in_tx && !server_busy)
       {
          /* ROLLBACK */
          pgagroal_write_rollback(w->server_ssl, config->connections[slot].fd);
@@ -183,7 +189,15 @@ transaction_stop(struct event_loop* loop, struct worker_io* w)
          io_watcher_active = false;
       }
       pgagroal_tracking_event_slot(TRACKER_TX_RETURN_CONNECTION_STOP, w->slot);
-      pgagroal_return_connection(slot, w->server_ssl, true);
+      if (server_busy)
+      {
+         /* The server may still be sending the result, so the connection can't be reused */
+         pgagroal_kill_connection(slot, w->server_ssl);
+      }
+      else
+      {
+         pgagroal_return_connection(slot, w->server_ssl, true);
+      }
       slot = -1;
    }
 
@@ -198,6 +212,14 @@ transaction_destroy(void* pipeline_shmem __attribute__((unused)), size_t pipelin
 static void
 transaction_periodic(void)
 {
+}
+
+static void
+transaction_server_message(char kind, char* msg, int msglen, void* arg)
+{
+   last_server_kind = kind;
+
+   pgagroal_pipeline_server_rfq(kind, msg, msglen, arg);
 }
 
 static void
@@ -253,6 +275,7 @@ transaction_client(struct io_watcher* watcher)
       }
 
       memset(&server_message_state, 0, sizeof(server_message_state));
+      server_busy = false;
 
       wi->server_fd = fds[slot];
       wi->server_ssl = s_ssl;
@@ -290,6 +313,7 @@ transaction_client(struct io_watcher* watcher)
                                 transaction_client_message,
                                 wi);
 
+         server_busy = true;
          status = pgagroal_send_message(watcher, msg);
 
          if (unlikely(status == MESSAGE_STATUS_ERROR))
@@ -406,12 +430,19 @@ transaction_server(struct io_watcher* watcher)
       pgagroal_prometheus_network_received_add(msg->length);
 
       saw_rfq = false; /* reset before each chunk */
+      last_server_kind = 0;
       struct pipeline_server_state pipeline_server_state = {&in_tx, &saw_rfq, &fatal};
       pgagroal_parse_message(&server_message_state,
                              msg->data,
                              msg->length,
-                             pgagroal_pipeline_server_rfq,
+                             transaction_server_message,
                              &pipeline_server_state);
+
+      /* The server is done when the chunk ends with a complete ReadyForQuery */
+      if (last_server_kind == 'Z' && server_message_state.header_len == 0)
+      {
+         server_busy = false;
+      }
 
       status = pgagroal_send_message(watcher, msg);
 
