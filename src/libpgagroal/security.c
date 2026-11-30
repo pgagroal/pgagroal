@@ -331,14 +331,20 @@ pgagroal_authenticate(int client_fd, char* address, int* slot, SSL** client_ssl,
       }
    }
 
-   /* 196608 -> Ok */
-   if (request == 196608)
+   /* Protocol 3.x -> Ok */
+   if ((request >> 16) == 3)
    {
       request_msg = pgagroal_copy_message(msg);
 
       /* Extract parameters: username / database */
       pgagroal_log_trace("authenticate: username/database (%d)", client_fd);
       pgagroal_extract_username_database(request_msg, &username, &database, &appname);
+
+      /* Newer minor versions and _pq_ options are negotiated down to 3.0 */
+      if (pgagroal_write_negotiate_protocol_version(c_ssl, client_fd, request_msg) != MESSAGE_STATUS_OK)
+      {
+         goto error;
+      }
 
       /* TLS scenario */
       if (is_tls_user(username, database) && c_ssl == NULL)
@@ -465,7 +471,7 @@ pgagroal_authenticate(int client_fd, char* address, int* slot, SSL** client_ssl,
    }
    else
    {
-      pgagroal_log_debug("authenticate: old version: %d (%s)", request, address);
+      pgagroal_log_debug("authenticate: unsupported protocol version: %d.%d (%s)", request >> 16, request & 0xFFFF, address);
       pgagroal_write_connection_refused_old(c_ssl, client_fd);
       pgagroal_write_empty(c_ssl, client_fd);
       goto bad_password;
