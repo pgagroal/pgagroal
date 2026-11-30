@@ -4766,6 +4766,11 @@ pgagroal_write_config_value(char* buffer, char* config_key, size_t buffer_size)
       {
          if (!strlen(section))
          {
+            if (begin < 0 || end - begin + 1 >= MISC_LENGTH)
+            {
+               pgagroal_log_debug("Invalid config key: section too long: %s", config_key);
+               return 1;
+            }
             memcpy(section, &config_key[begin], end - begin + 1);
             section[end - begin + 1] = '\0';
             begin = end = -1;
@@ -4773,6 +4778,11 @@ pgagroal_write_config_value(char* buffer, char* config_key, size_t buffer_size)
          }
          else if (!strlen(context))
          {
+            if (begin < 0 || end - begin + 1 >= MISC_LENGTH)
+            {
+               pgagroal_log_debug("Invalid config key: context too long: %s", config_key);
+               return 1;
+            }
             memcpy(context, &config_key[begin], end - begin + 1);
             context[end - begin + 1] = '\0';
             begin = end = -1;
@@ -4780,6 +4790,11 @@ pgagroal_write_config_value(char* buffer, char* config_key, size_t buffer_size)
          }
          else if (!strlen(key))
          {
+            if (begin < 0 || end - begin + 1 >= MISC_LENGTH)
+            {
+               pgagroal_log_debug("Invalid config key: key too long: %s", config_key);
+               return 1;
+            }
             memcpy(key, &config_key[begin], end - begin + 1);
             key[end - begin + 1] = '\0';
             begin = end = -1;
@@ -4799,6 +4814,11 @@ pgagroal_write_config_value(char* buffer, char* config_key, size_t buffer_size)
    // try to extract it from the string
    if (!strlen(key))
    {
+      if (begin < 0 || end - begin + 1 >= MISC_LENGTH)
+      {
+         pgagroal_log_debug("Invalid config key: key too long: %s", config_key);
+         return 1;
+      }
       memcpy(key, &config_key[begin], end - begin + 1);
       key[end - begin + 1] = '\0';
    }
@@ -7470,6 +7490,11 @@ is_valid_config_key(const char* config_key, struct config_key_info* key_info)
          if (!strlen(key_info->section))
          {
             // First dot: extract section
+            if ((size_t)(i - begin) >= MISC_LENGTH)
+            {
+               pgagroal_log_debug("Invalid config key: section too long: %s", config_key);
+               return false;
+            }
             memcpy(key_info->section, &config_key[begin], i - begin);
             key_info->section[i - begin] = '\0';
             begin = i + 1;
@@ -7477,6 +7502,11 @@ is_valid_config_key(const char* config_key, struct config_key_info* key_info)
          else if (!strlen(key_info->context))
          {
             // Second dot: extract context
+            if ((size_t)(i - begin) >= MISC_LENGTH)
+            {
+               pgagroal_log_debug("Invalid config key: context too long: %s", config_key);
+               return false;
+            }
             memcpy(key_info->context, &config_key[begin], i - begin);
             key_info->context[i - begin] = '\0';
             begin = i + 1;
@@ -7489,6 +7519,11 @@ is_valid_config_key(const char* config_key, struct config_key_info* key_info)
    if (dot_count == 0)
    {
       // Case: max_connections
+      if (strlen(config_key) >= MISC_LENGTH)
+      {
+         pgagroal_log_debug("Invalid config key: key too long: %s", config_key);
+         return false;
+      }
       memcpy(key_info->key, config_key, strlen(config_key));
       key_info->is_main_section = true;
       key_info->section_type = 0;
@@ -7496,6 +7531,11 @@ is_valid_config_key(const char* config_key, struct config_key_info* key_info)
    else if (dot_count == 1)
    {
       // Case: pgagroal.max_connections
+      if ((size_t)(end - begin + 1) >= MISC_LENGTH)
+      {
+         pgagroal_log_debug("Invalid config key: key too long: %s", config_key);
+         return false;
+      }
       memcpy(key_info->key, &config_key[begin], end - begin + 1);
       key_info->key[end - begin + 1] = '\0';
       key_info->is_main_section = !strncmp(key_info->section, PGAGROAL_MAIN_INI_SECTION, MISC_LENGTH);
@@ -7504,6 +7544,11 @@ is_valid_config_key(const char* config_key, struct config_key_info* key_info)
    else if (dot_count == 2)
    {
       // Case: server.primary.host
+      if ((size_t)(end - begin + 1) >= MISC_LENGTH)
+      {
+         pgagroal_log_debug("Invalid config key: key too long: %s", config_key);
+         return false;
+      }
       memcpy(key_info->key, &config_key[begin], end - begin + 1);
       key_info->key[end - begin + 1] = '\0';
       key_info->is_main_section = false;
