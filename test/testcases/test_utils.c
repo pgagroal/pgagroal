@@ -339,3 +339,101 @@ cleanup:
    free_wire_message(msg);
    MCTF_FINISH();
 }
+
+MCTF_TEST(test_utils_starts_with_and_ends_with)
+{
+   MCTF_ASSERT(pgagroal_starts_with("pgagroal_pool", "pgagroal"), cleanup, "should start with 'pgagroal'");
+   MCTF_ASSERT(!pgagroal_starts_with("pool_pgagroal", "pgagroal"), cleanup, "should not start with 'pgagroal'");
+   MCTF_ASSERT(pgagroal_starts_with("abc", ""), cleanup, "every string starts with empty prefix");
+   MCTF_ASSERT(pgagroal_starts_with("abc", "abc"), cleanup, "string starts with itself");
+   MCTF_ASSERT(!pgagroal_starts_with(NULL, "abc"), cleanup, "NULL string should return false");
+   MCTF_ASSERT(!pgagroal_starts_with("abc", NULL), cleanup, "NULL prefix should return false");
+   MCTF_ASSERT(!pgagroal_starts_with(NULL, NULL), cleanup, "NULL string and prefix should return false");
+
+   MCTF_ASSERT(pgagroal_ends_with("pgagroal.conf", ".conf"), cleanup, "should end with '.conf'");
+   MCTF_ASSERT(!pgagroal_ends_with("pgagroal.conf", ".yaml"), cleanup, "should not end with '.yaml'");
+   MCTF_ASSERT(pgagroal_ends_with("abc", ""), cleanup, "every string ends with empty suffix");
+   MCTF_ASSERT(pgagroal_ends_with("abc", "abc"), cleanup, "string ends with itself");
+   MCTF_ASSERT(!pgagroal_ends_with("ab", "abc"), cleanup, "shorter string cannot end with longer suffix");
+   MCTF_ASSERT(!pgagroal_ends_with(NULL, ".conf"), cleanup, "NULL string should return false");
+   MCTF_ASSERT(!pgagroal_ends_with("pgagroal.conf", NULL), cleanup, "NULL suffix should return false");
+   MCTF_ASSERT(!pgagroal_ends_with(NULL, NULL), cleanup, "NULL string and suffix should return false");
+
+cleanup:
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_utils_resolve_path)
+{
+   char* resolved = NULL;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_resolve_path(NULL, &resolved), 1, cleanup, "NULL orig_path should return error");
+   MCTF_ASSERT_PTR_NULL(resolved, cleanup, "resolved path should remain NULL on error");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_resolve_path("/path/to/file", NULL), 1, cleanup, "NULL new_path pointer should return error");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_resolve_path("path\\", &resolved), 1, cleanup, "trailing backslash should return error");
+   MCTF_ASSERT_PTR_NULL(resolved, cleanup, "resolved path should remain NULL on error");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_resolve_path("/etc/pgagroal/pgagroal.conf", &resolved), 0, cleanup, "valid literal path should resolve");
+   MCTF_ASSERT_PTR_NONNULL(resolved, cleanup, "resolved path must not be NULL");
+   MCTF_ASSERT_STR_EQ(resolved, "/etc/pgagroal/pgagroal.conf", cleanup, "literal path mismatch");
+   free(resolved);
+   resolved = NULL;
+
+cleanup:
+   free(resolved);
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_utils_remove_all_whitespace)
+{
+   char* res = NULL;
+
+   MCTF_ASSERT_PTR_NULL(pgagroal_remove_all_whitespace(NULL), cleanup, "NULL should return NULL");
+
+   res = pgagroal_remove_all_whitespace("");
+   MCTF_ASSERT_PTR_NONNULL(res, cleanup, "empty string should return allocated buffer");
+   MCTF_ASSERT_STR_EQ(res, "", cleanup, "empty string mismatch");
+   free(res);
+   res = NULL;
+
+   res = pgagroal_remove_all_whitespace("   \t\r\n   ");
+   MCTF_ASSERT_PTR_NONNULL(res, cleanup, "whitespace-only string should return allocated empty buffer");
+   MCTF_ASSERT_STR_EQ(res, "", cleanup, "whitespace-only string mismatch");
+   free(res);
+   res = NULL;
+
+   res = pgagroal_remove_all_whitespace("  db1 ,  db2 = alias \t \n");
+   MCTF_ASSERT_PTR_NONNULL(res, cleanup, "mixed whitespace should return stripped buffer");
+   MCTF_ASSERT_STR_EQ(res, "db1,db2=alias", cleanup, "mixed whitespace mismatch");
+   free(res);
+   res = NULL;
+
+cleanup:
+   free(res);
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_utils_escape_string)
+{
+   char* res = NULL;
+
+   MCTF_ASSERT_PTR_NULL(pgagroal_escape_string(NULL), cleanup, "NULL string should return NULL");
+
+   res = pgagroal_escape_string("");
+   MCTF_ASSERT_PTR_NONNULL(res, cleanup, "empty string should return allocated buffer");
+   MCTF_ASSERT_STR_EQ(res, "", cleanup, "empty string mismatch");
+   free(res);
+   res = NULL;
+
+   res = pgagroal_escape_string("hello \"world\"\n\t\r\\");
+   MCTF_ASSERT_PTR_NONNULL(res, cleanup, "escape string should succeed");
+   MCTF_ASSERT_STR_EQ(res, "hello \\\"world\\\"\\n\\t\\r\\\\", cleanup, "escaped content mismatch");
+   free(res);
+   res = NULL;
+
+cleanup:
+   free(res);
+   MCTF_FINISH();
+}
