@@ -40,6 +40,22 @@ cleanup:
    MCTF_FINISH();
 }
 
+MCTF_TEST(test_hba_ipv4_masks)
+{
+   MCTF_ASSERT(pgagroal_is_allowed_address("127.0.0.1", "127.0.0.0/8"), cleanup, "127.0.0.1 in /8 should allow");
+   MCTF_ASSERT(!pgagroal_is_allowed_address("128.0.0.1", "127.0.0.0/8"), cleanup, "128.0.0.1 not in 127.0.0.0/8 should deny");
+   MCTF_ASSERT(pgagroal_is_allowed_address("10.1.2.3", "192.168.0.0/0"), cleanup, "/0 should allow all");
+   MCTF_ASSERT(pgagroal_is_allowed_address("127.0.0.1", "126.0.0.0/7"), cleanup, "127.0.0.1 in 126.0.0.0/7 should allow");
+   MCTF_ASSERT(pgagroal_is_allowed_address("192.168.1.5", "192.168.0.0/23"), cleanup, "192.168.1.5 in /23 should allow");
+   MCTF_ASSERT(!pgagroal_is_allowed_address("192.168.2.5", "192.168.0.0/23"), cleanup, "192.168.2.5 not in /23 should deny");
+   MCTF_ASSERT(pgagroal_is_allowed_address("192.168.1.200", "192.168.1.128/25"), cleanup, "192.168.1.200 in /25 should allow");
+   MCTF_ASSERT(!pgagroal_is_allowed_address("192.168.1.5", "192.168.1.128/25"), cleanup, "192.168.1.5 not in /25 should deny");
+   MCTF_ASSERT(pgagroal_is_allowed_address("192.168.1.5", "192.168.1.5/32"), cleanup, "exact /32 should allow");
+   MCTF_ASSERT(!pgagroal_is_allowed_address("192.168.1.6", "192.168.1.5/32"), cleanup, "other host in /32 should deny");
+cleanup:
+   MCTF_FINISH();
+}
+
 MCTF_TEST(test_hba_ipv6)
 {
    MCTF_ASSERT(pgagroal_is_allowed_address("2001:db8::1", "2001:db8::/64"), cleanup, "2001:db8::1 in /64 should allow");

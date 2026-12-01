@@ -3443,32 +3443,9 @@ pgagroal_is_allowed_address(char* address, char* entry)
          return false;
       }
 
-      unsigned char a1 = (ntohl(address_sa4.sin_addr.s_addr) >> 24) & 0xff;
-      unsigned char a2 = (ntohl(address_sa4.sin_addr.s_addr) >> 16) & 0xff;
-      unsigned char a3 = (ntohl(address_sa4.sin_addr.s_addr) >> 8) & 0xff;
-      unsigned char a4 = (ntohl(address_sa4.sin_addr.s_addr)) & 0xff;
+      uint32_t netmask = mask == 0 ? 0 : 0xffffffffU << (32 - mask);
 
-      unsigned char e1 = (ntohl(entry_sa4.sin_addr.s_addr) >> 24) & 0xff;
-      unsigned char e2 = (ntohl(entry_sa4.sin_addr.s_addr) >> 16) & 0xff;
-      unsigned char e3 = (ntohl(entry_sa4.sin_addr.s_addr) >> 8) & 0xff;
-      unsigned char e4 = (ntohl(entry_sa4.sin_addr.s_addr)) & 0xff;
-
-      if (mask <= 8)
-      {
-         return a1 == e1;
-      }
-      else if (mask <= 16)
-      {
-         return a1 == e1 && a2 == e2;
-      }
-      else if (mask <= 24)
-      {
-         return a1 == e1 && a2 == e2 && a3 == e3;
-      }
-      else
-      {
-         return a1 == e1 && a2 == e2 && a3 == e3 && a4 == e4;
-      }
+      return (ntohl(address_sa4.sin_addr.s_addr) & netmask) == (ntohl(entry_sa4.sin_addr.s_addr) & netmask);
    }
    else
    {
