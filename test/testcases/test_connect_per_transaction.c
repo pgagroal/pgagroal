@@ -27,7 +27,6 @@
  */
 
 #include <pgagroal.h>
-#include <pipeline.h>
 
 #include <tsclient.h>
 #include <mctf.h>
@@ -38,13 +37,6 @@
 MCTF_TEST(test_pgagroal_connect_per_transaction, 300)
 {
    int ret = 0;
-   struct main_configuration* config = (struct main_configuration*)shmem;
-
-   /* The transaction pipeline keeps its own copy of every backend descriptor  */
-   if (config != NULL && config->pipeline == PIPELINE_TRANSACTION)
-   {
-      MCTF_SKIP("not supported by the transaction pipeline");
-   }
 
    for (int i = 1; i <= 5; i++)
    {

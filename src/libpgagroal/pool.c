@@ -71,6 +71,8 @@ static bool holds_descriptor(int slot);
 
 int pgagroal_known_fds[MAX_NUMBER_OF_CONNECTIONS];
 long long pgagroal_fd_generation = 0;
+/* Generation of the descriptor this process fetched from main for each slot */
+static long long fetched_generations[MAX_NUMBER_OF_CONNECTIONS];
 int pgagroal_fd_base = -1;
 
 int
@@ -146,7 +148,7 @@ start:
             }
 
             /* We don't hold the descriptor if main received it after we were forked */
-            if (can_reuse && !transaction_mode && !holds_descriptor(i) && !fetch_descriptor(i))
+            if (can_reuse && !holds_descriptor(i) && !fetch_descriptor(i))
             {
                can_reuse = false;
             }
@@ -2200,6 +2202,9 @@ fetch_descriptor(int slot)
       pgagroal_disconnect(fd);
    }
 
+   pgagroal_known_fds[slot] = target;
+   fetched_generations[slot] = generation;
+
    pgagroal_log_debug("fetch_descriptor: Slot %d FD %d Generation %lld", slot, target, generation);
 
    return true;
@@ -2221,10 +2226,14 @@ error:
 static bool
 holds_descriptor(int slot)
 {
+   long long generation;
    struct main_configuration* config;
 
    config = (struct main_configuration*)shmem;
 
-   /* connections[slot].fd is ours only if main received it before we were forked */
-   return atomic_load(&config->connections[slot].generation) <= pgagroal_fd_generation;
+   generation = atomic_load(&config->connections[slot].generation);
+
+   /* connections[slot].fd is ours if main received it before we were forked,
+    * or if we fetched it from main */
+   return generation <= pgagroal_fd_generation || generation == fetched_generations[slot];
 }
