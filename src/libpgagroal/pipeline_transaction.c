@@ -254,7 +254,8 @@ transaction_client(struct io_watcher* watcher)
 
       memset(&server_message_state, 0, sizeof(server_message_state));
 
-      wi->server_fd = fds[slot];
+      /* pgagroal_get_connection() made connections[slot].fd ours */
+      wi->server_fd = config->connections[slot].fd;
       wi->server_ssl = s_ssl;
       wi->slot = slot;
 
