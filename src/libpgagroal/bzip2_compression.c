@@ -52,6 +52,14 @@ pgagroal_bzip2_string(char* s, unsigned char** buffer, size_t* buffer_size)
    unsigned int dest_len;
    int bzip2_err;
 
+   if (s == NULL || buffer == NULL || buffer_size == NULL)
+   {
+      return 1;
+   }
+
+   *buffer = NULL;
+   *buffer_size = 0;
+
    source_len = strlen(s);
    dest_len = source_len + (source_len * 0.01) + 600;
 
@@ -67,6 +75,7 @@ pgagroal_bzip2_string(char* s, unsigned char** buffer, size_t* buffer_size)
    {
       pgagroal_log_error("Bzip2: Compress failed");
       free(*buffer);
+      *buffer = NULL;
       return 1;
    }
 
@@ -78,8 +87,22 @@ int
 pgagroal_bunzip2_string(unsigned char* compressed_buffer, size_t compressed_size, char** output_string)
 {
    int bzip2_err;
-   unsigned int estimated_size = compressed_size * 10;
+   unsigned int estimated_size;
    unsigned int new_size;
+
+   if (output_string == NULL)
+   {
+      return 1;
+   }
+
+   *output_string = NULL;
+
+   if (compressed_buffer == NULL || compressed_size == 0)
+   {
+      return 1;
+   }
+
+   estimated_size = compressed_size * 10;
 
    *output_string = (char*)malloc(estimated_size);
    if (!*output_string)
@@ -99,6 +122,7 @@ pgagroal_bunzip2_string(unsigned char* compressed_buffer, size_t compressed_size
       {
          pgagroal_log_error("Bzip2: Reallocation failed");
          free(*output_string);
+         *output_string = NULL;
          return 1;
       }
 
@@ -109,6 +133,7 @@ pgagroal_bunzip2_string(unsigned char* compressed_buffer, size_t compressed_size
       {
          pgagroal_log_error("Bzip2: Decompress failed");
          free(*output_string);
+         *output_string = NULL;
          return 1;
       }
       estimated_size = new_size;
@@ -117,6 +142,7 @@ pgagroal_bunzip2_string(unsigned char* compressed_buffer, size_t compressed_size
    {
       pgagroal_log_error("Bzip2: Decompress failed");
       free(*output_string);
+      *output_string = NULL;
       return 1;
    }
 
