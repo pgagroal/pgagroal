@@ -33,6 +33,11 @@
 #include <mctf.h>
 #include <utils.h>
 
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
 extern int pgagroal_as_server_reset_query_behavior_on_failure(char* str, int* val);
 
 MCTF_TEST(test_configuration_accept_time)
@@ -770,6 +775,64 @@ MCTF_TEST(test_configuration_reject_invalid_int)
    // Whitespace only
    pgagroal_test_assert_conf_set_fail(CONFIGURATION_ARGUMENT_PORT, " ");
 
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_configuration_as_int_rejects_unrepresentable)
+{
+   /* Regression test for pgagroal_as_int() accepting values outside the int
+    * range. The ERANGE check only covers long, so values such as 4294967296
+    * were narrowed to 0 and -2147483649 to 2147483647, defeating callers that
+    * validate with a negative check. Out-of-range values must be rejected so
+    * the initialized defaults stay in place. */
+   char path[] = "/tmp/pgagroal_as_int_XXXXXX";
+   struct main_configuration config;
+   FILE* file = NULL;
+   int fd = -1;
+   unsigned int bytes = 0;
+
+   memset(&config, 0, sizeof(struct main_configuration));
+
+   fd = mkstemp(path);
+   MCTF_ASSERT(fd != -1, cleanup, "mkstemp failed for the scratch config file");
+   file = fdopen(fd, "w");
+   MCTF_ASSERT_PTR_NONNULL(file, cleanup, "fdopen failed for the scratch config file");
+
+   fprintf(file, "[pgagroal]\n");
+   fprintf(file, "host = localhost\n");
+   fprintf(file, "metrics = 2147483648\n");
+   fprintf(file, "backlog = -2147483649\n");
+   fprintf(file, "port = 4294967296\n");
+   fprintf(file, "max_retries = 7\n");
+   fclose(file);
+   file = NULL;
+
+   pgagroal_init_configuration(&config);
+
+   MCTF_ASSERT_INT_EQ(pgagroal_read_configuration(&config, path, false), 0,
+                      cleanup, "an unrepresentable integer must not fail the whole parse");
+
+   MCTF_ASSERT_INT_EQ(config.common.metrics, 0, cleanup,
+                      "a value above INT_MAX must leave the default in place");
+   MCTF_ASSERT_INT_EQ(config.backlog, -1, cleanup,
+                      "a value below INT_MIN must leave the default in place");
+   MCTF_ASSERT_INT_EQ(config.common.port, 0, cleanup,
+                      "an out-of-range port must not be truncated");
+   MCTF_ASSERT_INT_EQ(config.max_retries, 7, cleanup,
+                      "a representable value must still parse");
+
+   /* The truncated value used to pass pgagroal_as_bytes()'s >= 0 check. */
+   MCTF_ASSERT_INT_EQ(pgagroal_as_bytes("4294967296", &bytes, 4096), 1, cleanup,
+                      "an out-of-range size must be rejected");
+   MCTF_ASSERT_INT_EQ(bytes, 4096, cleanup,
+                      "an out-of-range size must keep the default");
+
+cleanup:
+   if (file != NULL)
+   {
+      fclose(file);
+   }
+   unlink(path);
    MCTF_FINISH();
 }
 
