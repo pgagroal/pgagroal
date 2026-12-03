@@ -51,6 +51,14 @@ pgagroal_lz4c_string(char* s, unsigned char** buffer, size_t* buffer_size)
    size_t max_compressed_size;
    int compressed_size;
 
+   if (s == NULL || buffer == NULL || buffer_size == NULL)
+   {
+      return 1;
+   }
+
+   *buffer = NULL;
+   *buffer_size = 0;
+
    input_size = strlen(s);
    max_compressed_size = LZ4_compressBound(input_size);
 
@@ -66,6 +74,7 @@ pgagroal_lz4c_string(char* s, unsigned char** buffer, size_t* buffer_size)
    {
       pgagroal_log_error("LZ4: Compress failed");
       free(*buffer);
+      *buffer = NULL;
       return 1;
    }
 
@@ -80,9 +89,21 @@ pgagroal_lz4d_string(unsigned char* compressed_buffer, size_t compressed_size, c
    size_t max_decompressed_size;
    int decompressed_size;
 
+   if (output_string == NULL)
+   {
+      return 1;
+   }
+
+   *output_string = NULL;
+
+   if (compressed_buffer == NULL || compressed_size == 0)
+   {
+      return 1;
+   }
+
    max_decompressed_size = compressed_size * 4;
 
-   *output_string = (char*)malloc(max_decompressed_size);
+   *output_string = (char*)malloc(max_decompressed_size + 1);
    if (*output_string == NULL)
    {
       pgagroal_log_error("LZ4: Allocation failed");
@@ -94,6 +115,7 @@ pgagroal_lz4d_string(unsigned char* compressed_buffer, size_t compressed_size, c
    {
       pgagroal_log_error("LZ4: Decompress failed");
       free(*output_string);
+      *output_string = NULL;
       return 1;
    }
 
