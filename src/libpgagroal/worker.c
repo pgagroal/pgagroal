@@ -223,8 +223,12 @@ pgagroal_worker(int client_fd, char* address, char** argv)
          pgagroal_event_loop_destroy();
       }
 
+      /* After a client failure the server may still be sending the result of the
+       * last query, so the connection can't be reused. The transaction pipeline
+       * returns its connections itself. */
       if ((auth_status == AUTH_SUCCESS || auth_status == AUTH_BAD_PASSWORD) &&
-          (exit_code == WORKER_SUCCESS || exit_code == WORKER_CLIENT_FAILURE ||
+          (exit_code == WORKER_SUCCESS ||
+           (exit_code == WORKER_CLIENT_FAILURE && config->pipeline == PIPELINE_TRANSACTION) ||
            (exit_code == WORKER_FAILURE && config->connections[slot].has_security != SECURITY_INVALID)))
       {
          if (config->pipeline != PIPELINE_TRANSACTION)
@@ -234,7 +238,7 @@ pgagroal_worker(int client_fd, char* address, char** argv)
             pgagroal_return_connection(slot, server_ssl, tx_pool);
          }
       }
-      else if (exit_code == WORKER_SERVER_FAILURE || exit_code == WORKER_SERVER_FATAL || exit_code == WORKER_SHUTDOWN || exit_code == WORKER_FAILOVER ||
+      else if (exit_code == WORKER_CLIENT_FAILURE || exit_code == WORKER_SERVER_FAILURE || exit_code == WORKER_SERVER_FATAL || exit_code == WORKER_SHUTDOWN || exit_code == WORKER_FAILOVER ||
                (exit_code == WORKER_FAILURE && config->connections[slot].has_security == SECURITY_INVALID))
       {
          pgagroal_tracking_event_socket(TRACKER_SOCKET_DISASSOCIATE_SERVER, config->connections[slot].fd);
