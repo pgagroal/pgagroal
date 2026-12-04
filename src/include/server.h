@@ -117,6 +117,17 @@ int
 pgagroal_server_query_execute(int server_idx, char* user, char* database, char* query, int timeout, int* auth_type, int* fd_out);
 
 /**
+ * Get the connection limits of one configured server, as reported by PostgreSQL.
+ *
+ * @param server               The server index into config->servers[]
+ * @param max_connections      Output: the max_connections setting
+ * @param reserved_connections Output: the superuser_reserved_connections setting
+ * @return 0 upon success, otherwise 1
+ */
+int
+pgagroal_server_get_connection_limits(int server, int* max_connections, int* reserved_connections);
+
+/**
  * Get live PostgreSQL connectivity, role, and replication lag for one configured server.
  *
  * @param server       The server index into config->servers[]
