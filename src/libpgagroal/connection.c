@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/un.h>
@@ -218,6 +219,39 @@ error:
    }
 
    return 1;
+}
+
+int
+pgagroal_connection_transfer_wait(int client_fd)
+{
+   struct pollfd pfd;
+   char c;
+   ssize_t r;
+
+   /* main closes its end once it has received the descriptor. Wait for that
+    * before the caller drops its own copy: on macOS a socket that is still in
+    * flight when the sender closes its last copy can arrive with its receive
+    * side shut (reads return EOF while the server is still there) */
+   pfd.fd = client_fd;
+   pfd.events = POLLIN;
+   pfd.revents = 0;
+
+   if (poll(&pfd, 1, 5000) <= 0)
+   {
+      pgagroal_log_warn("pgagroal_connection_transfer_wait: %d no answer from main", client_fd);
+      errno = 0;
+      return 1;
+   }
+
+   r = read(client_fd, &c, 1);
+   if (r != 0)
+   {
+      pgagroal_log_warn("pgagroal_connection_transfer_wait: %d unexpected read %zd", client_fd, r);
+      errno = 0;
+      return 1;
+   }
+
+   return 0;
 }
 
 int

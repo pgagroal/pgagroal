@@ -640,6 +640,8 @@ pgagroal_return_connection(int slot, SSL* ssl, bool transaction_mode)
                goto kill_connection;
             }
 
+            pgagroal_connection_transfer_wait(transfer_fd);
+
             pgagroal_disconnect(transfer_fd);
             transfer_fd = -1;
          }
