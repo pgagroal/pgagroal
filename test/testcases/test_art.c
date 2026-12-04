@@ -29,6 +29,7 @@
 
 #include <pgagroal.h>
 #include <art.h>
+#include <deque.h>
 #include <tsclient.h>
 #include <mctf.h>
 #include <utils.h>
@@ -438,6 +439,45 @@ MCTF_TEST(test_art_iterator_remove)
    MCTF_ASSERT_INT_EQ(cnt, 7, cleanup, "iterator count should be 7");
    MCTF_ASSERT_INT_EQ(t->size, 0, cleanup, "art tree size should be 0");
    MCTF_ASSERT(!pgagroal_art_iterator_has_next(iter), cleanup, "iterator should not have next");
+cleanup:
+   pgagroal_art_iterator_destroy(iter);
+   pgagroal_art_destroy(t);
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_art_iterator_remove_collapse)
+{
+   struct art* t = NULL;
+   struct art_iterator* iter = NULL;
+   int cnt = 0;
+
+   pgagroal_art_create(&t);
+   MCTF_ASSERT_PTR_NONNULL(t, cleanup, "ART creation failed");
+
+   MCTF_ASSERT(!pgagroal_art_insert(t, "aa", 1, ValueInt32), cleanup, "Insert aa failed");
+   MCTF_ASSERT(!pgagroal_art_insert(t, "ab", 2, ValueInt32), cleanup, "Insert ab failed");
+   MCTF_ASSERT(!pgagroal_art_insert(t, "ba", 3, ValueInt32), cleanup, "Insert ba failed");
+   MCTF_ASSERT(!pgagroal_art_insert(t, "bb", 4, ValueInt32), cleanup, "Insert bb failed");
+
+   MCTF_ASSERT(!pgagroal_art_iterator_create(t, &iter), cleanup, "Iterator creation failed");
+
+   while (pgagroal_art_iterator_next(iter))
+   {
+      cnt++;
+      if (pgagroal_strcmp(iter->key, "aa") || pgagroal_strcmp(iter->key, "ab"))
+      {
+         pgagroal_art_iterator_remove(iter);
+      }
+   }
+
+   MCTF_ASSERT_INT_EQ(cnt, 4, cleanup, "visited count mismatch");
+   MCTF_ASSERT_INT_EQ(t->size, 2, cleanup, "size should be 2");
+   MCTF_ASSERT(pgagroal_deque_empty(iter->que), cleanup, "iterator queue should be empty");
+   MCTF_ASSERT(!pgagroal_art_contains_key(t, "aa"), cleanup, "aa should be removed");
+   MCTF_ASSERT(!pgagroal_art_contains_key(t, "ab"), cleanup, "ab should be removed");
+   MCTF_ASSERT(pgagroal_art_contains_key(t, "ba"), cleanup, "ba should remain");
+   MCTF_ASSERT(pgagroal_art_contains_key(t, "bb"), cleanup, "bb should remain");
+
 cleanup:
    pgagroal_art_iterator_destroy(iter);
    pgagroal_art_destroy(t);
