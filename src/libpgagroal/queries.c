@@ -56,6 +56,12 @@ pgagroal_queries_wal_receiver_status(void)
    return "SELECT status, slot_name, sender_host, sender_port FROM pg_stat_wal_receiver;";
 }
 
+const char*
+pgagroal_queries_connection_limits(void)
+{
+   return "SELECT current_setting('max_connections'), current_setting('superuser_reserved_connections');";
+}
+
 int
 pgagroal_read_query_multiple_columns_text(int fd, int expected_cols, char** values, size_t* value_sizes)
 {
