@@ -1091,7 +1091,7 @@ pgagroal_version_ge(unsigned int major, unsigned int minor, unsigned int patch)
 bool
 pgagroal_starts_with(char* str, char* prefix)
 {
-   if (str == NULL)
+   if (str == NULL || prefix == NULL)
    {
       return false;
    }
@@ -1101,8 +1101,16 @@ pgagroal_starts_with(char* str, char* prefix)
 bool
 pgagroal_ends_with(char* str, char* suffix)
 {
-   int str_len = strlen(str);
-   int suffix_len = strlen(suffix);
+   size_t str_len;
+   size_t suffix_len;
+
+   if (str == NULL || suffix == NULL)
+   {
+      return false;
+   }
+
+   str_len = strlen(str);
+   suffix_len = strlen(suffix);
 
    return (str_len >= suffix_len) && (pgagroal_strcmp(str + (str_len - suffix_len), suffix));
 }
@@ -1711,6 +1719,10 @@ pgagroal_escape_string(char* str)
       translated_len++;
    }
    translated_ec_string = (char*)malloc(translated_len + 1);
+   if (translated_ec_string == NULL)
+   {
+      return NULL;
+   }
 
    for (int i = 0; i < len; i++, idx++)
    {
@@ -1851,11 +1863,16 @@ pgagroal_resolve_path(char* orig_path, char** new_path)
 
    char* res = NULL;
    char* env_res = NULL;
-   int len = strlen(orig_path);
+   int len = 0;
    int res_len = 0;
    bool double_quote = false;
    bool single_quote = false;
    bool in_env = false;
+
+   if (new_path == NULL)
+   {
+      goto error;
+   }
 
    *new_path = NULL;
 
@@ -1863,6 +1880,8 @@ pgagroal_resolve_path(char* orig_path, char** new_path)
    {
       goto error;
    }
+
+   len = strlen(orig_path);
 
    for (int idx = 0; idx < len; idx++)
    {
@@ -1874,17 +1893,17 @@ pgagroal_resolve_path(char* orig_path, char** new_path)
          in_env = false;
          if (env_res == NULL)
          {
-            return 1;
+            goto error;
          }
          char* env_value = GET_ENV(env_res);
          free(env_res);
+         env_res = NULL;
          if (env_value == NULL)
          {
-            return 1;
+            goto error;
          }
          res = pgagroal_append(res, env_value);
          res_len += strlen(env_value);
-         env_res = NULL;
       }
 
       if (orig_path[idx] == '\"' && !single_quote)
@@ -1907,7 +1926,7 @@ pgagroal_resolve_path(char* orig_path, char** new_path)
          }
          else
          {
-            return 1;
+            goto error;
          }
       }
       else if (orig_path[idx] == '$')
@@ -1939,6 +1958,24 @@ pgagroal_resolve_path(char* orig_path, char** new_path)
       free(ch);
    }
 
+   if (in_env)
+   {
+      in_env = false;
+      if (env_res == NULL)
+      {
+         goto error;
+      }
+      char* env_value = GET_ENV(env_res);
+      free(env_res);
+      env_res = NULL;
+      if (env_value == NULL)
+      {
+         goto error;
+      }
+      res = pgagroal_append(res, env_value);
+      res_len += strlen(env_value);
+   }
+
    if (res_len > MAX_PATH)
    {
       goto error;
@@ -1947,6 +1984,8 @@ pgagroal_resolve_path(char* orig_path, char** new_path)
    return 0;
 
 error:
+   free(env_res);
+   free(res);
    return 1;
 }
 
@@ -1957,12 +1996,16 @@ pgagroal_remove_all_whitespace(char* orig)
    char c = 0;
    char* result = NULL;
 
-   if (orig == NULL || strlen(orig) == 0)
+   if (orig == NULL)
    {
-      return orig;
+      return NULL;
    }
 
    length = strlen(orig);
+   if (length == 0)
+   {
+      return strdup("");
+   }
 
    for (size_t i = 0; i < length; i++)
    {
@@ -1975,6 +2018,11 @@ pgagroal_remove_all_whitespace(char* orig)
       {
          result = pgagroal_append_char(result, c);
       }
+   }
+
+   if (result == NULL)
+   {
+      return strdup("");
    }
 
    return result;
