@@ -56,6 +56,7 @@ Youssef Sherief <youssefsherief2718@gmail.com>
 Abdulrahman Nader <a0xnader.oss@outlook.com>
 Ameya Gupta <ameya7072@gmail.com>
 Mohamed Hamed <alkmohamed40@gmail.com>
+Hardik Kaurani <hardikkaurani1@gmail.com>
 ```
 
 ## Committers

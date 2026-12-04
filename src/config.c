@@ -1345,7 +1345,8 @@ main(int argc, char** argv)
             {"force", no_argument, 0, 'F'},
             {"version", no_argument, 0, 'V'},
             {"help", no_argument, 0, '?'},
-         };
+            {0, 0, 0, 0},
+      };
 
       c = getopt_long(argc, argv, "o:qFV?",
                       long_options, &option_index);
