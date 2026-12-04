@@ -13,6 +13,15 @@ The health check behavior is controlled by the following parameters in the `[pga
 * `health_check_timeout`: The timeout for each health check probe
 * `health_check_user`: The user used to connect to the database for health checks. **This parameter is mandatory when `health_check` is enabled.**
 
+## Connection Limits
+
+On every run the health check reads `max_connections` and `superuser_reserved_connections` from each server that is up, and compares `max_connections - superuser_reserved_connections` with
+
+* `max_connections` in `pgagroal.conf`
+* the sum of the `max_size` values in the limit configuration
+
+If either value is larger, a `WARN` is logged naming both values and the setting to change, since clients would otherwise receive errors like `FATAL: sorry, too many clients already` from [PostgreSQL][postgresql]. The warning is logged when the mismatch is first seen, and again only if one of the values changes. This is a configuration check only: pgagroal keeps running, and it cannot know if other applications are using the connections of the server.
+
 ## Security and User Setup
 
 Health checks are performed by connecting to a database within the target cluster, which requires user credentials. Using an unprivileged user to connect is the recommended and more secure way to configure the health check feature.

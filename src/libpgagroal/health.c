@@ -41,10 +41,22 @@
 #include <unistd.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <string.h>
 #include <sys/wait.h>
+
+/* The last connection limits mismatch logged for a server, so it is only logged again if it changes */
+struct connection_limits_state
+{
+   bool warned;
+   int pool_max;
+   int limits_total;
+   int server_max;
+   int server_reserved;
+};
 
 static void health_check_loop(void);
 static int server_probe(int server_idx, bool* up, int* auth_type);
+static void check_connection_limits(int server_idx, struct connection_limits_state* state);
 
 /**
  * Entry point for the health check worker
@@ -131,6 +143,7 @@ health_check_loop(void)
    bool up;
    int status;
    int previous_state[NUMBER_OF_SERVERS];
+   struct connection_limits_state limits_state[NUMBER_OF_SERVERS];
    int32_t t;
 
    config = (struct main_configuration*)shmem;
@@ -143,6 +156,8 @@ health_check_loop(void)
    {
       previous_state[i] = -2; /* Initial value representing 'never checked' */
    }
+
+   memset(limits_state, 0, sizeof(limits_state));
 
    while (config->keep_running && config->health_check)
    {
@@ -187,6 +202,8 @@ health_check_loop(void)
                previous_state[i] = SERVER_HEALTH_UP;
             }
             atomic_store(&config->servers[i].health_state, SERVER_HEALTH_UP);
+
+            check_connection_limits(i, &limits_state[i]);
          }
          else
          {
@@ -247,6 +264,81 @@ health_check_loop(void)
    }
 
    pgagroal_log_info("Health check stopped");
+}
+
+bool
+pgagroal_health_connection_limits_fit(int pool_max, int limits_total, int server_max, int server_reserved)
+{
+   int available = server_max - server_reserved;
+
+   return pool_max <= available && limits_total <= available;
+}
+
+/**
+ * Warn when the pool does not fit in the connections the server accepts. The
+ * warning is logged when the mismatch is first seen, and again only if one of
+ * the values involved changes.
+ */
+static void
+check_connection_limits(int server_idx, struct connection_limits_state* state)
+{
+   struct main_configuration* config;
+   int server_max = 0;
+   int server_reserved = 0;
+   int limits_total = 0;
+   int pool_max;
+
+   config = (struct main_configuration*)shmem;
+
+   if (pgagroal_server_get_connection_limits(server_idx, &server_max, &server_reserved))
+   {
+      return;
+   }
+
+   pool_max = config->max_connections;
+   for (int i = 0; i < config->number_of_limits; i++)
+   {
+      limits_total += config->limits[i].max_size;
+   }
+
+   if (pgagroal_health_connection_limits_fit(pool_max, limits_total, server_max, server_reserved))
+   {
+      if (state->warned)
+      {
+         pgagroal_log_info("Health: Server %d (%s) now accepts the configured pgagroal connections", server_idx, config->servers[server_idx].name);
+         state->warned = false;
+      }
+      return;
+   }
+
+   if (state->warned &&
+       state->pool_max == pool_max && state->limits_total == limits_total &&
+       state->server_max == server_max && state->server_reserved == server_reserved)
+   {
+      return;
+   }
+
+   state->warned = true;
+   state->pool_max = pool_max;
+   state->limits_total = limits_total;
+   state->server_max = server_max;
+   state->server_reserved = server_reserved;
+
+   if (pool_max > server_max - server_reserved)
+   {
+      pgagroal_log_warn("Health: Server %d (%s) accepts %d connections (max_connections %d - superuser_reserved_connections %d), but max_connections in pgagroal.conf is %d. "
+                        "Lower max_connections in pgagroal.conf or raise max_connections in PostgreSQL",
+                        server_idx, config->servers[server_idx].name,
+                        server_max - server_reserved, server_max, server_reserved, pool_max);
+   }
+
+   if (limits_total > server_max - server_reserved)
+   {
+      pgagroal_log_warn("Health: Server %d (%s) accepts %d connections (max_connections %d - superuser_reserved_connections %d), but the max_size values in the limit configuration add up to %d. "
+                        "Lower max_size in the limit configuration or raise max_connections in PostgreSQL",
+                        server_idx, config->servers[server_idx].name,
+                        server_max - server_reserved, server_max, server_reserved, limits_total);
+   }
 }
 
 static int
