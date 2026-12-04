@@ -28,6 +28,7 @@
 
 /* pgagroal */
 #include <pgagroal.h>
+#include <configuration.h>
 #include <deque.h>
 #include <logging.h>
 #include <message.h>
@@ -787,6 +788,77 @@ pgagroal_server_get_wal_receiver_status(int server,
    }
 
    return 0;
+error:
+   if (fd != -1)
+   {
+      (void)pgagroal_write_terminate(NULL, fd);
+      pgagroal_disconnect(fd);
+   }
+
+   return 1;
+}
+
+int
+pgagroal_server_get_connection_limits(int server, int* max_connections, int* reserved_connections)
+{
+   int fd = -1;
+   struct main_configuration* config = (struct main_configuration*)shmem;
+   char max_conn[32] = {0};
+   char reserved[32] = {0};
+   char reserved_extra[32] = {0};
+   int superuser_reserved = 0;
+   int extra_reserved = 0;
+   char* cols[] = {max_conn, reserved, reserved_extra};
+   size_t sizes[] = {sizeof(max_conn), sizeof(reserved), sizeof(reserved_extra)};
+
+   if (max_connections == NULL || reserved_connections == NULL)
+   {
+      return 1;
+   }
+
+   if (server < 0 || server >= config->number_of_servers)
+   {
+      return 1;
+   }
+
+   if (strlen(config->health_check_user) == 0)
+   {
+      pgagroal_log_debug("health_check_user is not configured, cannot check the connection limits");
+      return 1;
+   }
+
+   if (pgagroal_server_query_execute(server,
+                                     config->health_check_user,
+                                     config->health_check_user,
+                                     pgagroal_queries_connection_limits(),
+                                     MAX(1, (int)pgagroal_time_convert(config->health_check_timeout, FORMAT_TIME_S)),
+                                     NULL, &fd))
+   {
+      pgagroal_log_debug("Failed to execute connection limits query for server %d", server);
+      goto error;
+   }
+
+   if (pgagroal_read_query_multiple_columns_text(fd, 3, cols, sizes))
+   {
+      pgagroal_log_debug("Failed to read connection limits for server %d", server);
+      goto error;
+   }
+
+   /* reserved_connections does not exist before PostgreSQL 16 */
+   if (pgagroal_as_int(max_conn, max_connections) || pgagroal_as_int(reserved, &superuser_reserved) ||
+       (strlen(reserved_extra) > 0 && pgagroal_as_int(reserved_extra, &extra_reserved)))
+   {
+      pgagroal_log_debug("Invalid connection limits for server %d: '%s' '%s' '%s'", server, max_conn, reserved, reserved_extra);
+      goto error;
+   }
+
+   *reserved_connections = superuser_reserved + extra_reserved;
+
+   (void)pgagroal_write_terminate(NULL, fd);
+   pgagroal_disconnect(fd);
+
+   return 0;
+
 error:
    if (fd != -1)
    {
