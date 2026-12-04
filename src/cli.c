@@ -319,7 +319,7 @@ static void
 version(void)
 {
    printf("pgagroal-cli %s\n", PGAGROAL_VERSION);
-   exit(1);
+   exit(0);
 }
 
 static void

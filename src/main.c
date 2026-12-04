@@ -344,7 +344,7 @@ static void
 version(void)
 {
    printf("pgagroal %s\n", PGAGROAL_VERSION);
-   exit(1);
+   exit(0);
 }
 
 static void
