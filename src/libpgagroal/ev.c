@@ -73,6 +73,7 @@ static int (*io_start)(struct io_watcher*);
 static int (*io_stop)(struct io_watcher*);
 
 static void signal_handler(int signum, siginfo_t* info, void* p);
+static void signal_dispatch(void);
 
 static int (*periodic_init)(struct periodic_watcher*, int64_t, int64_t);
 static int (*periodic_start)(struct periodic_watcher*);
@@ -143,6 +144,9 @@ static void init_watcher_message(struct io_watcher* watcher);
 static struct event_loop* loop = NULL;
 static _Atomic(struct signal_watcher*) signal_watchers[PGAGROAL_NSIG];
 static _Atomic(signal_cb) signal_callbacks[PGAGROAL_NSIG];
+static pid_t signal_owners[PGAGROAL_NSIG];
+static volatile sig_atomic_t signal_pending[PGAGROAL_NSIG];
+static volatile sig_atomic_t signals_pending = 0;
 
 #if HAVE_LINUX
 
@@ -351,7 +355,14 @@ error:
 int
 pgagroal_event_loop_run(void)
 {
-   return loop_start();
+   int rc;
+
+   rc = loop_start();
+
+   /* A signal can arrive while the loop ends */
+   signal_dispatch();
+
+   return rc;
 }
 
 int
@@ -1071,6 +1082,8 @@ ev_io_uring_loop(void)
    pgagroal_event_loop_start();
    while (pgagroal_event_loop_is_running())
    {
+      signal_dispatch();
+
       ts = &idle_ts;
 
       io_uring_submit_and_wait_timeout(&loop->ring_rcv, &cqe, to_wait, ts, NULL);
@@ -1324,6 +1337,8 @@ ev_epoll_loop(void)
    pgagroal_event_loop_start();
    while (pgagroal_event_loop_is_running())
    {
+      signal_dispatch();
+
 #if HAVE_EPOLL_PWAIT2
       nfds = epoll_pwait2(loop->epollfd, events, MAX_EVENTS, &timeout_ts,
                           &loop->sigset);
@@ -1626,6 +1641,8 @@ ev_kqueue_loop(void)
    pgagroal_event_loop_start();
    while (pgagroal_event_loop_is_running())
    {
+      signal_dispatch();
+
       nfds = kevent(loop->kqueuefd, NULL, 0, events, MAX_EVENTS, &timeout);
       if (nfds == -1)
       {
@@ -1974,6 +1991,8 @@ pgagroal_signal_start(struct signal_watcher* watcher)
 
    atomic_store_explicit(&signal_watchers[signum], watcher, memory_order_release);
    atomic_store_explicit(&signal_callbacks[signum], watcher->cb, memory_order_release);
+   signal_owners[signum] = getpid();
+   signal_pending[signum] = 0;
 
    sigemptyset(&act.sa_mask);
    act.sa_sigaction = &signal_handler;
@@ -2045,17 +2064,51 @@ pgagroal_signal_stop(struct signal_watcher* target)
 static void
 signal_handler(int signum, siginfo_t* si __attribute__((unused)), void* p __attribute__((unused)))
 {
-   signal_cb cb;
-
    if (signum < 0 || signum >= PGAGROAL_NSIG)
    {
       return;
    }
 
-   cb = atomic_load_explicit(&signal_callbacks[signum], memory_order_acquire);
-   if (cb)
+   /* The callbacks log and allocate, which isn't safe here: the signal may
+    * have interrupted a log line or malloc(). Run them from the loop */
+   signal_pending[signum] = 1;
+   signals_pending = 1;
+}
+
+static void
+signal_dispatch(void)
+{
+   signal_cb cb;
+   pid_t pid;
+
+   if (!signals_pending)
    {
-      cb();
+      return;
+   }
+
+   signals_pending = 0;
+   pid = getpid();
+
+   for (int signum = 1; signum < PGAGROAL_NSIG; signum++)
+   {
+      if (!signal_pending[signum])
+      {
+         continue;
+      }
+
+      signal_pending[signum] = 0;
+
+      /* A forked child inherits the callbacks of its parent */
+      if (signal_owners[signum] != pid)
+      {
+         continue;
+      }
+
+      cb = atomic_load_explicit(&signal_callbacks[signum], memory_order_acquire);
+      if (cb)
+      {
+         cb();
+      }
    }
 }
 
