@@ -168,6 +168,18 @@ pgagroal_bind_unix_socket(const char* directory, const char* file, int* fd)
 
    config = (struct main_configuration*)shmem;
 
+   if (fd == NULL)
+   {
+      goto error;
+   }
+
+   *fd = -1;
+
+   if (file == NULL || config == NULL)
+   {
+      goto error;
+   }
+
    if ((*fd = socket(AF_UNIX, SOCK_STREAM, 0)) == -1)
    {
       pgagroal_log_error("pgagroal_bind_unix_socket: socket: %s %s", directory, strerror(errno));
@@ -226,6 +238,11 @@ pgagroal_bind_unix_socket(const char* directory, const char* file, int* fd)
    return 0;
 
 error:
+   if (fd != NULL && *fd >= 0)
+   {
+      close(*fd);
+      *fd = -1;
+   }
 
    return 1;
 }

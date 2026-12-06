@@ -26,8 +26,13 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <pgagroal.h>
 #include <tsclient.h>
 #include <mctf.h>
+#include <network.h>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 // simple
 MCTF_TEST(test_pgagroal_connection)
@@ -46,5 +51,47 @@ MCTF_TEST(test_pgagroal_connection_load)
    found = !pgagroal_tsclient_execute_pgbench(user, database, true, 6, 0, 1000);
    MCTF_ASSERT(found, cleanup, "success status not found");
 cleanup:
+   MCTF_FINISH();
+}
+
+MCTF_TEST_NEGATIVE(test_bind_unix_socket_no_fd_leak_on_error)
+{
+   int fd = -1;
+   int fd_before = -1;
+   int fd_after = -1;
+   void* saved_shmem = shmem;
+
+   fd_before = open("/dev/null", O_RDONLY);
+   MCTF_ASSERT(fd_before >= 0, cleanup, "failed to open /dev/null before");
+   close(fd_before);
+
+   MCTF_ASSERT(pgagroal_bind_unix_socket("/nonexistent_pgagroal_parent_dir_xyz/sockdir", "pgagroal", &fd) != 0,
+               cleanup, "binding in nonexistent parent dir must fail");
+   MCTF_ASSERT_INT_EQ(fd, -1, cleanup, "fd must be reset to -1 on failure");
+
+   fd_after = open("/dev/null", O_RDONLY);
+   MCTF_ASSERT(fd_after >= 0, cleanup, "failed to open /dev/null after");
+   close(fd_after);
+   MCTF_ASSERT_INT_EQ(fd_after, fd_before, cleanup, "socket fd leaked on error");
+
+   MCTF_ASSERT(pgagroal_bind_unix_socket("/tmp", "pgagroal", NULL) != 0,
+               cleanup, "NULL fd pointer must fail");
+
+   MCTF_ASSERT(pgagroal_bind_unix_socket("/tmp", NULL, &fd) != 0,
+               cleanup, "NULL file pointer must fail");
+   MCTF_ASSERT_INT_EQ(fd, -1, cleanup, "fd must remain -1 on NULL file");
+
+   shmem = NULL;
+   MCTF_ASSERT(pgagroal_bind_unix_socket("/tmp", "pgagroal", &fd) != 0,
+               cleanup, "NULL shmem/config must fail");
+   MCTF_ASSERT_INT_EQ(fd, -1, cleanup, "fd must remain -1 on NULL shmem");
+   shmem = saved_shmem;
+
+cleanup:
+   shmem = saved_shmem;
+   if (fd >= 0)
+   {
+      close(fd);
+   }
    MCTF_FINISH();
 }
