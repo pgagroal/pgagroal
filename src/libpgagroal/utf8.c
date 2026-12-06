@@ -238,6 +238,11 @@ pgagroal_utf8_char_length(const unsigned char* buf, size_t len)
    size_t count = 0;
    size_t i = 0;
 
+   if (buf == NULL)
+   {
+      return (size_t)-1;
+   }
+
    while (i < len)
    {
       /* Get expected sequence length */
@@ -280,6 +285,11 @@ pgagroal_utf8_char_length(const unsigned char* buf, size_t len)
 bool
 pgagroal_is_ascii(const char* str, size_t len)
 {
+   if (str == NULL)
+   {
+      return false;
+   }
+
    for (size_t i = 0; i < len; i++)
    {
       if ((unsigned char)str[i] > 127)
