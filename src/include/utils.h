@@ -411,6 +411,17 @@ void
 pgagroal_set_proc_title(int argc, char** argv, char* s1, char* s2);
 
 /**
+ * Send a signal to a single process.
+ * A pid <= 1 or our own pid is refused, since kill(-1, ...),
+ * kill(0, ...) and kill(1, ...) would signal other processes
+ * @param pid The process id
+ * @param sig The signal
+ * @return 0 upon success, otherwise -1 (errno is EINVAL for a refused pid)
+ */
+int
+pgagroal_kill_pid(pid_t pid, int sig);
+
+/**
  * Sets the process title for a given connection.
  *
  * Uses `pgagroal_set_proc_title` to build an information string

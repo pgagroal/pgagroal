@@ -103,12 +103,12 @@ pgagroal_health_check_stop(void)
 
    if (config->health_check_pid != 0)
    {
-      kill(config->health_check_pid, SIGTERM);
+      pgagroal_kill_pid(config->health_check_pid, SIGTERM);
 
       /* Wait up to 2s for exit - the worker checks its flags every 1s via sleep(1) */
       for (int i = 0; i < 10; i++)
       {
-         if (kill(config->health_check_pid, 0))
+         if (pgagroal_kill_pid(config->health_check_pid, 0))
          {
             break;
          }

@@ -54,6 +54,7 @@
 #include <execinfo.h>
 #endif
 #include <errno.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <inttypes.h>
 
@@ -924,6 +925,19 @@ error:
    *raw_length = 0;
 
    return 1;
+}
+
+int
+pgagroal_kill_pid(pid_t pid, int sig)
+{
+   if (pid <= 1 || pid == getpid())
+   {
+      pgagroal_log_warn("Refusing to send signal %d to pid %d", sig, pid);
+      errno = EINVAL;
+      return -1;
+   }
+
+   return kill(pid, sig);
 }
 
 void

@@ -203,7 +203,7 @@ session_periodic(void)
 
          if (difftime(now, client->timestamp) > config->disconnect_client)
          {
-            if (config->connections[i].pid != 0)
+            if (config->connections[i].pid > 0)
             {
                state = atomic_load(&client->state);
                do_kill = false;
@@ -257,7 +257,7 @@ session_periodic(void)
                   pgagroal_log_info("Disconnect client %s/%s using slot %d (pid %d socket %d)",
                                     config->connections[i].database, config->connections[i].username,
                                     i, config->connections[i].pid, config->connections[i].fd);
-                  kill(config->connections[i].pid, SIGQUIT);
+                  pgagroal_kill_pid(config->connections[i].pid, SIGQUIT);
 
                   pgagroal_free_message(cancel_msg);
                   cancel_msg = NULL;
