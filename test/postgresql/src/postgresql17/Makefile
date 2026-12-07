@@ -7,7 +7,7 @@ CONTAINER_NAME = pgagroal-test-postgresql17
 CONTAINER_ENGINE := $(shell \
 	if command -v podman >/dev/null 2>&1; then echo podman; \
 	elif command -v docker >/dev/null 2>&1; then \
-		if [ "$$(id -u)" -eq 0 ]; then echo docker; else echo "sudo docker"; fi; \
+		if [ "$$(id -u)" -eq 0 ] || docker info >/dev/null 2>&1; then echo docker; else echo "sudo docker"; fi; \
 	else echo "Neither Docker nor Podman is installed" >&2; exit 1; \
 	fi)
 

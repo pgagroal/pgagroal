@@ -72,7 +72,10 @@ STANDBY2_PORT=7434
 PGAGROAL_PORT=${PGAGROAL_PORT:-6432}
 
 # Use sudo only when not running as root (CI containers run as root)
+# and Docker isn't already reachable without it
 if [ "$(id -u)" -eq 0 ]; then
+  SUDO=""
+elif docker info > /dev/null 2>&1; then
   SUDO=""
 else
   SUDO="sudo"
