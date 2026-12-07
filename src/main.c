@@ -1451,7 +1451,7 @@ read_superuser_path:
       struct client* c = clients;
       while (c != NULL)
       {
-         if (kill(c->pid, SIGQUIT))
+         if (pgagroal_kill_pid(c->pid, SIGQUIT))
          {
             pgagroal_log_debug("kill: %s", strerror(errno));
          }
@@ -3430,7 +3430,7 @@ reload_set_configuration(SSL* ssl, int client_fd, uint8_t compression, uint8_t e
    if (config_success && !restart_required)
    {
       pgagroal_log_info("Configuration applied successfully, reloading services");
-      kill(getppid(), SIGUSR1); // Signal parent to restart services
+      pgagroal_kill_pid(getppid(), SIGUSR1); // Signal parent to restart services
    }
    else if (config_success && restart_required)
    {

@@ -31,9 +31,13 @@
 #include <message.h>
 #include <utils.h>
 
+#include <errno.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 MCTF_TEST(test_utils_append_basic)
 {
@@ -337,5 +341,47 @@ MCTF_TEST(test_utils_extract_message_rejects_overlong_length)
 cleanup:
    pgagroal_free_message(extracted);
    free_wire_message(msg);
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_utils_kill_pid_refuses_group_pids)
+{
+   /* Signal 0 only checks permissions, so nothing is delivered even if the check is broken */
+   pid_t pids[] = {-1, 0, 1, getpid()};
+
+   for (size_t i = 0; i < sizeof(pids) / sizeof(pids[0]); i++)
+   {
+      errno = 0;
+      MCTF_ASSERT_INT_EQ(pgagroal_kill_pid(pids[i], 0), -1, cleanup, "pid %d must be refused", (int)pids[i]);
+      MCTF_ASSERT_INT_EQ(errno, EINVAL, cleanup, "pid %d must set EINVAL", (int)pids[i]);
+   }
+
+cleanup:
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_utils_kill_pid_signals_child)
+{
+   int status = 0;
+   pid_t child = fork();
+
+   if (child == 0)
+   {
+      pause();
+      _exit(0);
+   }
+
+   MCTF_ASSERT(child > 0, cleanup, "fork failed");
+   MCTF_ASSERT_INT_EQ(pgagroal_kill_pid(child, SIGKILL), 0, cleanup, "a real child must be signalled");
+   MCTF_ASSERT_INT_EQ(waitpid(child, &status, 0), child, cleanup, "waitpid failed");
+   child = -1;
+   MCTF_ASSERT(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL, cleanup, "child should have been killed");
+
+cleanup:
+   if (child > 0)
+   {
+      kill(child, SIGKILL);
+      waitpid(child, NULL, 0);
+   }
    MCTF_FINISH();
 }
