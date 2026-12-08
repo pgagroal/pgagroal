@@ -34,6 +34,7 @@
 
 /* system */
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -304,6 +305,8 @@ void
 pgagroal_log_line(int level, char* file, int line, char* fmt, ...)
 {
    signed char isfree;
+   sigset_t all;
+   sigset_t old;
    struct configuration* config;
 
    config = (struct configuration*)shmem;
@@ -333,7 +336,12 @@ pgagroal_log_line(int level, char* file, int line, char* fmt, ...)
             break;
       }
 
+      /* A process killed while it holds the lock would never release it,
+       * so signals wait until the lock is released */
+      sigfillset(&all);
+
 retry:
+      sigprocmask(SIG_BLOCK, &all, &old);
       isfree = STATE_FREE;
 
       if (atomic_compare_exchange_strong(&config->log_lock, &isfree, STATE_IN_USE))
@@ -430,9 +438,11 @@ retry:
          va_end(vl);
 
          atomic_store(&config->log_lock, STATE_FREE);
+         sigprocmask(SIG_SETMASK, &old, NULL);
       }
       else
       {
+         sigprocmask(SIG_SETMASK, &old, NULL);
          SLEEP_AND_GOTO(1000000L, retry)
       }
    }
@@ -442,6 +452,8 @@ void
 pgagroal_log_mem(void* data, size_t size)
 {
    signed char isfree;
+   sigset_t all;
+   sigset_t old;
    struct main_configuration* config;
 
    config = (struct main_configuration*)shmem;
@@ -456,7 +468,11 @@ pgagroal_log_mem(void* data, size_t size)
       if (config->common.log_level == PGAGROAL_LOGGING_LEVEL_DEBUG5 &&
           (config->common.log_type == PGAGROAL_LOGGING_TYPE_CONSOLE || config->common.log_type == PGAGROAL_LOGGING_TYPE_FILE))
       {
+         /* See pgagroal_log_line() */
+         sigfillset(&all);
+
 retry:
+         sigprocmask(SIG_BLOCK, &all, &old);
          isfree = STATE_FREE;
 
          if (atomic_compare_exchange_strong(&config->common.log_lock, &isfree, STATE_IN_USE))
@@ -643,9 +659,11 @@ retry:
             }
 
             atomic_store(&config->common.log_lock, STATE_FREE);
+            sigprocmask(SIG_SETMASK, &old, NULL);
          }
          else
          {
+            sigprocmask(SIG_SETMASK, &old, NULL);
             SLEEP_AND_GOTO(1000000L, retry)
          }
       }
