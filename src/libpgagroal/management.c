@@ -59,6 +59,8 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 
+#define MANAGEMENT_MAX_STRING_SIZE (16 * 1024 * 1024)
+
 static int read_uint8(char* prefix, SSL* ssl, int socket, uint8_t* i);
 static int read_string(char* prefix, SSL* ssl, int socket, char** str);
 static int read_complete(SSL* ssl, int socket, void* buf, size_t size);
@@ -1008,6 +1010,12 @@ pgagroal_management_read_json(SSL* ssl, int socket, uint8_t* compression, uint8_
    size_t decoded_size = 0;
    size_t decrypted_size = 0;
 
+   if (json == NULL)
+   {
+      goto error;
+   }
+   *json = NULL;
+
    if (read_uint8("pgagroal-cli", ssl, socket, &compress_method))
    {
       goto error;
@@ -1028,7 +1036,7 @@ pgagroal_management_read_json(SSL* ssl, int socket, uint8_t* compression, uint8_
       *encryption = encrypt_method;
    }
 
-   if (read_string("pgagroal-cli", ssl, socket, &s))
+   if (read_string("pgagroal-cli", ssl, socket, &s) || s == NULL)
    {
       goto error;
    }
@@ -1386,16 +1394,21 @@ read_string(char* prefix, SSL* ssl, int socket, char** str)
    }
 
    size = pgagroal_read_uint32(&buf4);
+   if (size > MANAGEMENT_MAX_STRING_SIZE)
+   {
+      pgagroal_log_warn("%s: read_string: size %u exceeds maximum (%d)", prefix, size, MANAGEMENT_MAX_STRING_SIZE);
+      goto error;
+   }
    if (size > 0)
    {
-      s = malloc(size + 1);
+      s = malloc((size_t)size + 1);
 
       if (s == NULL)
       {
          goto error;
       }
 
-      memset(s, 0, size + 1);
+      memset(s, 0, (size_t)size + 1);
 
       if (read_complete(ssl, socket, s, size))
       {
