@@ -836,6 +836,93 @@ cleanup:
    MCTF_FINISH();
 }
 
+MCTF_TEST(test_configuration_path_value_too_long)
+{
+   /* A path that does not fit in its setting must be rejected, not cut: a cut
+    * log_path silently points at another file. */
+   struct main_configuration config;
+   const char* misc_keys[] = {"log_path", "unix_socket_dir", "failover_script", "failover_notify_script"};
+   const char* path_keys[] = {"pidfile", "tls_cert_file", "tls_key_file", "tls_ca_file", "tls_crl_file",
+                              "metrics_cert_file", "metrics_key_file", "metrics_ca_file"};
+   char value[MAX_PATH + 1];
+
+   memset(&config, 0, sizeof(struct main_configuration));
+   pgagroal_init_configuration(&config);
+
+   for (size_t i = 0; i < sizeof(misc_keys) / sizeof(misc_keys[0]); i++)
+   {
+      memset(value, 'a', sizeof(value));
+
+      value[MISC_LENGTH - 1] = '\0';
+      MCTF_ASSERT_INT_EQ(pgagroal_apply_main_configuration(&config, NULL, PGAGROAL_MAIN_INI_SECTION, (char*)misc_keys[i], value),
+                         0, cleanup, "a value of MISC_LENGTH - 1 characters must be accepted");
+
+      memset(value, 'a', sizeof(value));
+      value[MISC_LENGTH] = '\0';
+      MCTF_ASSERT_INT_EQ(pgagroal_apply_main_configuration(&config, NULL, PGAGROAL_MAIN_INI_SECTION, (char*)misc_keys[i], value),
+                         PGAGROAL_CONFIGURATION_VALUE_TOO_LONG, cleanup, "a value of MISC_LENGTH characters must be rejected");
+   }
+
+   for (size_t i = 0; i < sizeof(path_keys) / sizeof(path_keys[0]); i++)
+   {
+      memset(value, 'a', sizeof(value));
+
+      value[MAX_PATH - 1] = '\0';
+      MCTF_ASSERT_INT_EQ(pgagroal_apply_main_configuration(&config, NULL, PGAGROAL_MAIN_INI_SECTION, (char*)path_keys[i], value),
+                         0, cleanup, "a value of MAX_PATH - 1 characters must be accepted");
+
+      memset(value, 'a', sizeof(value));
+      value[MAX_PATH] = '\0';
+      MCTF_ASSERT_INT_EQ(pgagroal_apply_main_configuration(&config, NULL, PGAGROAL_MAIN_INI_SECTION, (char*)path_keys[i], value),
+                         PGAGROAL_CONFIGURATION_VALUE_TOO_LONG, cleanup, "a value of MAX_PATH characters must be rejected");
+   }
+
+cleanup:
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_configuration_read_rejects_long_log_path)
+{
+   char path[] = "/tmp/pgagroal_log_path_XXXXXX";
+   char value[MISC_LENGTH + 1];
+   struct main_configuration config;
+   FILE* file = NULL;
+   int fd = -1;
+
+   memset(&config, 0, sizeof(struct main_configuration));
+   memset(value, 'a', sizeof(value));
+   value[MISC_LENGTH] = '\0';
+
+   fd = mkstemp(path);
+   MCTF_ASSERT(fd != -1, cleanup, "mkstemp failed for the scratch config file");
+   file = fdopen(fd, "w");
+   MCTF_ASSERT_PTR_NONNULL(file, cleanup, "fdopen failed for the scratch config file");
+
+   fprintf(file, "[pgagroal]\n");
+   fprintf(file, "host = localhost\n");
+   fprintf(file, "log_path = %s\n", value);
+   fprintf(file, "max_retries = 7\n");
+   fclose(file);
+   file = NULL;
+
+   pgagroal_init_configuration(&config);
+
+   MCTF_ASSERT_INT_EQ(pgagroal_read_configuration(&config, path, false), PGAGROAL_CONFIGURATION_STATUS_KO,
+                      cleanup, "a log_path that does not fit must fail the configuration");
+   MCTF_ASSERT_INT_EQ(strlen(config.common.log_path), 0, cleanup,
+                      "a rejected log_path must not be applied");
+   MCTF_ASSERT_INT_EQ(config.max_retries, 7, cleanup,
+                      "the rest of the file must still be read");
+
+cleanup:
+   if (file != NULL)
+   {
+      fclose(file);
+   }
+   unlink(path);
+   MCTF_FINISH();
+}
+
 MCTF_TEST(test_configuration_server_section_keys)
 {
    struct main_configuration config;
