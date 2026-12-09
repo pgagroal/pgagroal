@@ -84,9 +84,22 @@ printf 'host all all all all\n' > "$CFG/pgagroal_hba.conf"
 chmod 644 "$CFG"/*.conf
 
 stop_pgagroal() {
-   run_pgagroal "$BINDIR/pgagroal-cli" -c "$CFG/pgagroal.conf" shutdown >/dev/null 2>&1 || true
-   # Belt and braces: kill anything still bound to our config, then wait for the port.
-   pkill -f "$CFG/pgagroal.conf" 2>/dev/null || true
+   local pid
+
+   # pgagroal's default pidfile, <unix_socket_dir>/pgagroal.<port>.pid
+   pid="$(cat "/tmp/pgagroal.$PGA_PORT.pid" 2>/dev/null)"
+   # A hung main never answers, so don't wait for the CLI forever
+   run_pgagroal timeout 10 "$BINDIR/pgagroal-cli" -c "$CFG/pgagroal.conf" shutdown >/dev/null 2>&1 || true
+   # Belt and braces: pgagroal renames its processes ("pgagroal: main"), so find
+   # main through the pidfile, and its workers through their parent.
+   if [ -n "$pid" ]; then
+      for _ in $(seq 1 10); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      if kill -0 "$pid" 2>/dev/null; then
+         pkill -KILL -P "$pid" 2>/dev/null || true
+         kill -KILL "$pid" 2>/dev/null || true
+         rm -f "/tmp/pgagroal.$PGA_PORT.pid"
+      fi
+   fi
    for _ in $(seq 1 10); do pg_isready -h localhost -p "$PGA_PORT" >/dev/null 2>&1 || break; sleep 1; done
 }
 trap 'stop_pgagroal; rm -rf "$CFG"' EXIT
