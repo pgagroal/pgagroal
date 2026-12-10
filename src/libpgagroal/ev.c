@@ -1845,35 +1845,39 @@ ev_kqueue_io_start(struct io_watcher* watcher)
 static int
 ev_kqueue_io_stop(struct io_watcher* watcher)
 {
+   enum event_type type = watcher->event_watcher.type;
    struct kevent kev;
-   int filter = EVFILT_READ;
+   int fd;
 
-   EV_SET(&kev, watcher->fds.__fds[0], filter, EV_DELETE, 0, 0, NULL);
-   if (kevent(loop->kqueuefd, &kev, 1, NULL, 0, NULL) == -1)
+   /* Only delete the fd that io_start registered. kqueue keys an event by
+    * fd and filter, so deleting snd_fd too would remove the watcher of
+    * another fd, e.g. the client watcher when the transaction pipeline
+    * stops its server watcher. */
+   switch (type)
    {
-      if (errno == EBADF || errno == ENOENT)
-      {
-         /* File descriptor already closed or event not found */
-         pgagroal_log_debug("%s: kevent delete on closed/invalid fd[0]: %s", __func__, strerror(errno));
-      }
-      else
-      {
-         pgagroal_log_error("%s: kevent delete failed for fd[0]: %s", __func__, strerror(errno));
-         return PGAGROAL_EVENT_RC_ERROR;
-      }
+      case PGAGROAL_EVENT_TYPE_MAIN:
+         fd = watcher->fds.main.listen_fd;
+         break;
+      case PGAGROAL_EVENT_TYPE_WORKER:
+         fd = watcher->fds.worker.rcv_fd;
+         break;
+      default:
+         /* shouldn't happen, do not recover */
+         pgagroal_log_fatal("Unknown event type: %d", type);
+         return PGAGROAL_EVENT_RC_FATAL;
    }
 
-   EV_SET(&kev, watcher->fds.__fds[1], filter, EV_DELETE, 0, 0, NULL);
+   EV_SET(&kev, fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
    if (kevent(loop->kqueuefd, &kev, 1, NULL, 0, NULL) == -1)
    {
       if (errno == EBADF || errno == ENOENT)
       {
          /* File descriptor already closed or event not found */
-         pgagroal_log_debug("%s: kevent delete on closed/invalid fd[1]: %s", __func__, strerror(errno));
+         pgagroal_log_debug("%s: kevent delete on closed/invalid fd %d: %s", __func__, fd, strerror(errno));
       }
       else
       {
-         pgagroal_log_error("%s: kevent delete failed for fd[1]: %s", __func__, strerror(errno));
+         pgagroal_log_error("%s: kevent delete failed for fd %d: %s", __func__, fd, strerror(errno));
          return PGAGROAL_EVENT_RC_ERROR;
       }
    }
