@@ -64,13 +64,13 @@ run_one()
    local rc tps p99
 
    # Warm-up (pool fill, page cache); results discarded but failures still fatal.
-   timeout "$CAP" pgbench -h "$HOST" -p "$PORT" -U "$USER" -d "$DB" \
+   timeout --foreground "$CAP" pgbench -h "$HOST" -p "$PORT" -U "$USER" -d "$DB" \
       -T "$WARMUP" -c "$CLIENTS" -j "$JOBS" "$@" >/dev/null 2>&1
    rc=$?
    [ "$rc" -eq 124 ] && fail "$name warm-up timed out"
    [ "$rc" -ne 0 ] && fail "$name warm-up failed (pgbench exit $rc)"
 
-   timeout "$CAP" pgbench -h "$HOST" -p "$PORT" -U "$USER" -d "$DB" \
+   timeout --foreground "$CAP" pgbench -h "$HOST" -p "$PORT" -U "$USER" -d "$DB" \
       -T "$DUR" -c "$CLIENTS" -j "$JOBS" -l --log-prefix="$pfx" "$@" > "$out" 2>&1
    rc=$?
    [ "$rc" -eq 124 ] && { sed 's/^/  | /' "$out" >&2; fail "$name measured run timed out"; }
