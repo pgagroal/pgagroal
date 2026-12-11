@@ -95,6 +95,7 @@ extern "C" {
 #define DEFAULT_PASSWORD_LENGTH                        64
 #define MIN_PASSWORD_LENGTH                            8
 #define MAX_PASSWORD_LENGTH                            8192 /* Bytes; the single password-length limit, sized for cloud IAM DB-auth tokens (AWS RDS/Aurora, Azure AD, GCP) */
+#define MAX_USER_LINE_LENGTH                           16384
 #define MAX_APPLICATION_NAME                           64
 #define MAX_ALIASES                                    8
 #define MAX_CERTIFICATES                               70
