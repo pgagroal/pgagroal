@@ -57,17 +57,28 @@ int
 pgagroal_connection_get(int* client_fd)
 {
    int fd;
+   long delay = 1000000L;
+   long waited = 0;
    struct main_configuration* config;
 
    config = (struct main_configuration*)shmem;
 
    *client_fd = -1;
 
-   if (pgagroal_connect_unix_socket(config->unix_socket_dir, TRANSFER_UDS, &fd))
+   /* macOS refuses the connect while main's listen backlog is full, where
+    * Linux waits, so retry for up to 5 seconds before giving up */
+   while (pgagroal_connect_unix_socket(config->unix_socket_dir, TRANSFER_UDS, &fd))
    {
-      pgagroal_log_warn("pgagroal_management_transfer_connection: get connect: %d", fd);
-      errno = 0;
-      goto error;
+      if (waited >= 5000000000L)
+      {
+         pgagroal_log_warn("pgagroal_management_transfer_connection: get connect: %d", fd);
+         errno = 0;
+         goto error;
+      }
+
+      SLEEP(delay);
+      waited += delay;
+      delay = MIN(delay * 2, 100000000L);
    }
 
    *client_fd = fd;
