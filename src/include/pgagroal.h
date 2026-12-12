@@ -446,7 +446,7 @@ struct connection
    signed char limit_rule;  /**< The limit rule used */
    time_t start_time;       /**< The start timestamp */
    time_t timestamp;        /**< The last used timestamp */
-   pid_t pid;               /**< The associated process id */
+   atomic_int pid;          /**< The associated process id, -1 if none */
    int fd;                  /**< The descriptor */
    atomic_llong generation; /**< When main received fd (pgagroal_fd_generation), 0 = never */
 
