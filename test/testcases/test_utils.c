@@ -27,6 +27,7 @@
  *
  */
 #include <pgagroal.h>
+#include <management.h>
 #include <mctf.h>
 #include <message.h>
 #include <utils.h>
@@ -36,6 +37,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -382,6 +384,77 @@ cleanup:
    {
       kill(child, SIGKILL);
       waitpid(child, NULL, 0);
+   }
+   MCTF_FINISH();
+}
+
+MCTF_TEST_NEGATIVE(test_management_read_json_bounds)
+{
+   int sv[2] = {-1, -1};
+   uint8_t compression = 0;
+   uint8_t encryption = 0;
+   struct json* json = (struct json*)0x1;
+   /* compress=0, encrypt=0, size=UINT32_MAX (0xFFFFFFFF), followed by 2 bytes */
+   unsigned char wrap_payload[8] = {0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, '{', '}'};
+   /* compress=0, encrypt=0, size=0xFFFFFFFE (~4 GB), followed by 2 bytes */
+   unsigned char oversize_payload[8] = {0x00, 0x00, 0xFE, 0xFF, 0xFF, 0xFF, '{', '}'};
+   /* compress=GZIP (1), encrypt=0, size=0 */
+   unsigned char empty_comp_payload[6] = {MANAGEMENT_COMPRESSION_GZIP, MANAGEMENT_ENCRYPTION_NONE, 0x00, 0x00, 0x00, 0x00};
+
+   MCTF_ASSERT_INT_EQ(pgagroal_management_read_json(NULL, -1, &compression, &encryption, NULL), 1, cleanup,
+                      "NULL json output pointer should fail");
+
+   /* Case 1: UINT32_MAX length prefix must not wrap size + 1 to malloc(0) */
+   MCTF_ASSERT_INT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0, cleanup, "socketpair 1 failed");
+   MCTF_ASSERT(write(sv[1], wrap_payload, sizeof(wrap_payload)) == (ssize_t)sizeof(wrap_payload), cleanup,
+               "write wrap_payload failed");
+   close(sv[1]);
+   sv[1] = -1;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_management_read_json(NULL, sv[0], &compression, &encryption, &json), 1, cleanup,
+                      "UINT32_MAX string size should fail");
+   MCTF_ASSERT_PTR_NULL(json, cleanup, "json should be NULL on UINT32_MAX failure");
+   close(sv[0]);
+   sv[0] = -1;
+
+   /* Case 2: 0xFFFFFFFE (~4 GB) length prefix must be rejected by cap */
+   json = NULL;
+   MCTF_ASSERT_INT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0, cleanup, "socketpair oversize failed");
+   MCTF_ASSERT(write(sv[1], oversize_payload, sizeof(oversize_payload)) == (ssize_t)sizeof(oversize_payload), cleanup,
+               "write oversize_payload failed");
+   close(sv[1]);
+   sv[1] = -1;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_management_read_json(NULL, sv[0], &compression, &encryption, &json), 1, cleanup,
+                      "oversized string size should fail");
+   MCTF_ASSERT_PTR_NULL(json, cleanup, "json should be NULL on oversized failure");
+   close(sv[0]);
+   sv[0] = -1;
+
+   /* Case 2: size == 0 with compression enabled must not call strlen(NULL) */
+   json = (struct json*)0x1;
+   MCTF_ASSERT_INT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0, cleanup, "socketpair 2 failed");
+   MCTF_ASSERT(write(sv[1], empty_comp_payload, sizeof(empty_comp_payload)) == (ssize_t)sizeof(empty_comp_payload),
+               cleanup, "write empty_comp_payload failed");
+   close(sv[1]);
+   sv[1] = -1;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_management_read_json(NULL, sv[0], &compression, &encryption, &json), 1, cleanup,
+                      "zero-length compressed payload should fail");
+   MCTF_ASSERT_PTR_NULL(json, cleanup, "json should be NULL on zero-length payload");
+
+cleanup:
+   if (sv[0] >= 0)
+   {
+      close(sv[0]);
+   }
+   if (sv[1] >= 0)
+   {
+      close(sv[1]);
+   }
+   if (json != (struct json*)0x1)
+   {
+      pgagroal_json_destroy(json);
    }
    MCTF_FINISH();
 }
