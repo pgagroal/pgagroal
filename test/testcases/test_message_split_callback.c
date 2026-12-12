@@ -29,6 +29,7 @@
 
 #include <pgagroal.h>
 #include <message.h>
+#include <pipeline.h>
 #include <utils.h>
 #include <mctf.h>
 
@@ -345,6 +346,59 @@ MCTF_TEST(test_message_rfq_null_guards)
 
    MCTF_ASSERT(saw_rfq == false, cleanup,
                "a NULL in_tx must be handled without setting saw_rfq");
+
+cleanup:
+   MCTF_FINISH();
+}
+
+struct track_ps_result
+{
+   int calls;
+   bool should_deallocate;
+};
+
+static void
+track_ps_cb(char kind, char* msg, int msglen __attribute__((unused)), void* arg)
+{
+   struct track_ps_result* res = (struct track_ps_result*)arg;
+
+   res->calls++;
+   res->should_deallocate = pgagroal_pipeline_should_deallocate(kind, msg);
+}
+
+MCTF_TEST(test_message_track_prepared_statements)
+{
+   char buffer[1024];
+   struct pgagroal_message_state state;
+   struct track_ps_result res;
+   int length;
+
+   /* Named Parse ('P') must mark the backend for DEALLOCATE ALL */
+   length = build_parse_message(buffer, "S_1", "SELECT 1");
+   memset(&state, 0, sizeof(state));
+   memset(&res, 0, sizeof(res));
+   pgagroal_parse_message(&state, buffer, length, track_ps_cb, &res);
+   MCTF_ASSERT_INT_EQ(res.calls, 1, cleanup, "named Parse callback must fire once");
+   MCTF_ASSERT(res.should_deallocate == true, cleanup,
+               "named Parse must trigger DEALLOCATE ALL");
+
+   /* Unnamed Parse ('P') must not mark the backend for DEALLOCATE ALL */
+   length = build_parse_message(buffer, "", "SELECT 1");
+   memset(&state, 0, sizeof(state));
+   memset(&res, 0, sizeof(res));
+   pgagroal_parse_message(&state, buffer, length, track_ps_cb, &res);
+   MCTF_ASSERT_INT_EQ(res.calls, 1, cleanup, "unnamed Parse callback must fire once");
+   MCTF_ASSERT(res.should_deallocate == false, cleanup,
+               "unnamed Parse must not trigger DEALLOCATE ALL");
+
+   /* Non-Parse messages must not trigger DEALLOCATE ALL */
+   length = build_z_message(buffer, 'I');
+   memset(&state, 0, sizeof(state));
+   memset(&res, 0, sizeof(res));
+   pgagroal_parse_message(&state, buffer, length, track_ps_cb, &res);
+   MCTF_ASSERT_INT_EQ(res.calls, 1, cleanup, "ReadyForQuery callback must fire once");
+   MCTF_ASSERT(res.should_deallocate == false, cleanup,
+               "non-Parse message must not trigger DEALLOCATE ALL");
 
 cleanup:
    MCTF_FINISH();
