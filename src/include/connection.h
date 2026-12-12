@@ -93,6 +93,14 @@ int
 pgagroal_connection_transfer_write(int client_fd, int32_t slot);
 
 /**
+ * Connection: Wait until main has the transferred descriptor
+ * @param client_fd The client descriptor
+ * @return 0 upon success, otherwise 1
+ */
+int
+pgagroal_connection_transfer_wait(int client_fd);
+
+/**
  * Connection: Transfer read
  * @param client_fd The client descriptor
  * @param slot The slot
