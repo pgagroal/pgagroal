@@ -28,6 +28,7 @@
 
 /* pgagroal */
 #include <pgagroal.h>
+#include <configuration.h>
 #include <deque.h>
 #include <logging.h>
 #include <message.h>
@@ -787,6 +788,70 @@ pgagroal_server_get_wal_receiver_status(int server,
    }
 
    return 0;
+error:
+   if (fd != -1)
+   {
+      (void)pgagroal_write_terminate(NULL, fd);
+      pgagroal_disconnect(fd);
+   }
+
+   return 1;
+}
+
+int
+pgagroal_server_get_connection_limits(int server, int* max_connections, int* reserved_connections)
+{
+   int fd = -1;
+   struct main_configuration* config = (struct main_configuration*)shmem;
+   char max_conn[32] = {0};
+   char reserved[32] = {0};
+   char* cols[] = {max_conn, reserved};
+   size_t sizes[] = {sizeof(max_conn), sizeof(reserved)};
+
+   if (max_connections == NULL || reserved_connections == NULL)
+   {
+      return 1;
+   }
+
+   if (server < 0 || server >= config->number_of_servers)
+   {
+      return 1;
+   }
+
+   if (strlen(config->health_check_user) == 0)
+   {
+      pgagroal_log_debug("health_check_user is not configured, cannot check the connection limits");
+      return 1;
+   }
+
+   if (pgagroal_server_query_execute(server,
+                                     config->health_check_user,
+                                     config->health_check_user,
+                                     pgagroal_queries_connection_limits(),
+                                     MAX(1, (int)pgagroal_time_convert(config->health_check_timeout, FORMAT_TIME_S)),
+                                     NULL, &fd))
+   {
+      pgagroal_log_debug("Failed to execute connection limits query for server %d", server);
+      goto error;
+   }
+
+   if (pgagroal_read_query_multiple_columns_text(fd, 2, cols, sizes))
+   {
+      pgagroal_log_debug("Failed to read connection limits for server %d", server);
+      goto error;
+   }
+
+   if (pgagroal_as_int(max_conn, max_connections) || pgagroal_as_int(reserved, reserved_connections))
+   {
+      pgagroal_log_debug("Invalid connection limits for server %d: '%s' '%s'", server, max_conn, reserved);
+      goto error;
+   }
+
+   (void)pgagroal_write_terminate(NULL, fd);
+   pgagroal_disconnect(fd);
+
+   return 0;
+
 error:
    if (fd != -1)
    {

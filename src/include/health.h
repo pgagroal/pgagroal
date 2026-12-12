@@ -49,6 +49,19 @@ pgagroal_health_check(int argc, char** argv);
 void
 pgagroal_health_check_stop(void);
 
+/**
+ * Check if the pool fits in the connections a PostgreSQL server accepts,
+ * that is max_connections minus superuser_reserved_connections
+ *
+ * @param pool_max The pgagroal max_connections
+ * @param limits_total The sum of the max_size of the limit entries
+ * @param server_max The max_connections of the server
+ * @param server_reserved The superuser_reserved_connections of the server
+ * @return true if both the pool and the limit entries fit, otherwise false
+ */
+bool
+pgagroal_health_connection_limits_fit(int pool_max, int limits_total, int server_max, int server_reserved);
+
 #ifdef __cplusplus
 }
 #endif
