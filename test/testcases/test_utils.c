@@ -27,9 +27,12 @@
  *
  */
 #include <pgagroal.h>
+#include <bzip2_compression.h>
+#include <lz4_compression.h>
 #include <mctf.h>
 #include <message.h>
 #include <utils.h>
+#include <zstandard_compression.h>
 
 #include <errno.h>
 #include <limits.h>
@@ -383,5 +386,78 @@ cleanup:
       kill(child, SIGKILL);
       waitpid(child, NULL, 0);
    }
+   MCTF_FINISH();
+}
+
+MCTF_TEST_NEGATIVE(test_compression_string_null_and_invalid)
+{
+   unsigned char* compressed = (unsigned char*)0x1;
+   size_t compressed_size = 99;
+   char* decompressed = (char*)0x1;
+   unsigned char invalid_buf[8] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07};
+   unsigned char lz4_4x[11] = {0x1F, 'a', 0x01, 0x00, 19, 0x50, 'a', 'a', 'a', 'a', 'a'}; /* 11 -> 44 bytes */
+   unsigned char* z = NULL;
+   size_t zs = 0;
+
+   /* ZSTD */
+   MCTF_ASSERT_INT_EQ(pgagroal_zstdc_string(NULL, &compressed, &compressed_size), 1, cleanup,
+                      "zstd compress NULL input should fail");
+   MCTF_ASSERT_INT_EQ(pgagroal_zstdc_string("hello", NULL, &compressed_size), 1, cleanup,
+                      "zstd compress NULL buffer should fail");
+   MCTF_ASSERT_INT_EQ(pgagroal_zstdc_string("hello", &compressed, NULL), 1, cleanup,
+                      "zstd compress NULL buffer_size should fail");
+   MCTF_ASSERT_INT_EQ(pgagroal_zstdd_string(NULL, 8, &decompressed), 1, cleanup,
+                      "zstd decompress NULL input should fail");
+   MCTF_ASSERT_PTR_NULL(decompressed, cleanup, "zstd output should be NULL on NULL input");
+   MCTF_ASSERT_INT_EQ(pgagroal_zstdd_string(invalid_buf, 8, NULL), 1, cleanup,
+                      "zstd decompress NULL output should fail");
+   decompressed = (char*)0x1;
+   MCTF_ASSERT_INT_EQ(pgagroal_zstdd_string(invalid_buf, sizeof(invalid_buf), &decompressed), 1, cleanup,
+                      "zstd decompress invalid buffer should fail");
+   MCTF_ASSERT_PTR_NULL(decompressed, cleanup, "zstd output should be NULL on error");
+   MCTF_ASSERT_INT_EQ(pgagroal_zstdc_string("hello hello hello", &z, &zs), 0, cleanup, "zstd compress");
+   MCTF_ASSERT_INT_EQ(pgagroal_zstdd_string(z, zs - 1, &decompressed), 1, cleanup, "zstd truncated should fail");
+   MCTF_ASSERT_PTR_NULL(decompressed, cleanup, "zstd output should be NULL after failed decompress");
+
+   /* LZ4 */
+   MCTF_ASSERT_INT_EQ(pgagroal_lz4c_string(NULL, &compressed, &compressed_size), 1, cleanup,
+                      "lz4 compress NULL input should fail");
+   MCTF_ASSERT_INT_EQ(pgagroal_lz4c_string("hello", NULL, &compressed_size), 1, cleanup,
+                      "lz4 compress NULL buffer should fail");
+   MCTF_ASSERT_INT_EQ(pgagroal_lz4c_string("hello", &compressed, NULL), 1, cleanup,
+                      "lz4 compress NULL buffer_size should fail");
+   MCTF_ASSERT_INT_EQ(pgagroal_lz4d_string(NULL, 8, &decompressed), 1, cleanup,
+                      "lz4 decompress NULL input should fail");
+   MCTF_ASSERT_PTR_NULL(decompressed, cleanup, "lz4 output should be NULL on NULL input");
+   MCTF_ASSERT_INT_EQ(pgagroal_lz4d_string(invalid_buf, 8, NULL), 1, cleanup,
+                      "lz4 decompress NULL output should fail");
+   decompressed = (char*)0x1;
+   MCTF_ASSERT_INT_EQ(pgagroal_lz4d_string(invalid_buf, sizeof(invalid_buf), &decompressed), 1, cleanup,
+                      "lz4 decompress invalid buffer should fail");
+   MCTF_ASSERT_PTR_NULL(decompressed, cleanup, "lz4 output should be NULL on error");
+   MCTF_ASSERT_INT_EQ(pgagroal_lz4d_string(lz4_4x, sizeof(lz4_4x), &decompressed), 0, cleanup, "lz4 4x");
+   MCTF_ASSERT_INT_EQ((int)strlen(decompressed), 44, cleanup, "lz4 4x length");
+   free(decompressed);
+   decompressed = NULL;
+
+   /* BZIP2 */
+   MCTF_ASSERT_INT_EQ(pgagroal_bzip2_string(NULL, &compressed, &compressed_size), 1, cleanup,
+                      "bzip2 compress NULL input should fail");
+   MCTF_ASSERT_INT_EQ(pgagroal_bzip2_string("hello", NULL, &compressed_size), 1, cleanup,
+                      "bzip2 compress NULL buffer should fail");
+   MCTF_ASSERT_INT_EQ(pgagroal_bzip2_string("hello", &compressed, NULL), 1, cleanup,
+                      "bzip2 compress NULL buffer_size should fail");
+   MCTF_ASSERT_INT_EQ(pgagroal_bunzip2_string(NULL, 8, &decompressed), 1, cleanup,
+                      "bzip2 decompress NULL input should fail");
+   MCTF_ASSERT_PTR_NULL(decompressed, cleanup, "bzip2 output should be NULL on NULL input");
+   MCTF_ASSERT_INT_EQ(pgagroal_bunzip2_string(invalid_buf, 8, NULL), 1, cleanup,
+                      "bzip2 decompress NULL output should fail");
+   decompressed = (char*)0x1;
+   MCTF_ASSERT_INT_EQ(pgagroal_bunzip2_string(invalid_buf, sizeof(invalid_buf), &decompressed), 1, cleanup,
+                      "bzip2 decompress invalid buffer should fail");
+   MCTF_ASSERT_PTR_NULL(decompressed, cleanup, "bzip2 output should be NULL on error");
+
+cleanup:
+   free(z);
    MCTF_FINISH();
 }
