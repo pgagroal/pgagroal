@@ -29,6 +29,8 @@
 #include <pgagroal.h>
 #include <configuration.h>
 #include <json.h>
+#include <management.h>
+#include <shmem.h>
 #include <tscommon.h>
 #include <mctf.h>
 #include <utils.h>
@@ -867,6 +869,186 @@ MCTF_TEST(test_configuration_server_section_keys)
    MCTF_ASSERT_INT_EQ(ret, 1, cleanup, "primary=maybe should be rejected in server section");
 
 cleanup:
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_configuration_reject_long_config_key)
+{
+   struct main_configuration* config = (struct main_configuration*)shmem;
+   char buffer[MISC_LENGTH];
+   char long_key[201];
+   char long_section[202];
+   char long_context[208];
+   char long_key_component[211];
+   char boundary_key[129];
+   char boundary_section[135];
+   char boundary_context[141];
+   char boundary_key_component[144];
+   char max_key[128];
+
+   // 200-character plain key
+   memset(long_key, 'k', 200);
+   long_key[200] = '\0';
+
+   // 195-character section followed by ".host"
+   memset(long_section, 's', 195);
+   memcpy(long_section + 195, ".host", 6);
+
+   // "server." followed by a 195-character context and ".host"
+   memcpy(long_context, "server.", 7);
+   memset(long_context + 7, 'c', 195);
+   memcpy(long_context + 202, ".host", 6);
+
+   // "server.primary." followed by a 195-character key
+   memcpy(long_key_component, "server.primary.", 15);
+   memset(long_key_component + 15, 'k', 195);
+   long_key_component[210] = '\0';
+
+   // Exactly MISC_LENGTH characters, must be rejected
+   memset(boundary_key, 'b', 128);
+   boundary_key[128] = '\0';
+
+   // Exactly MISC_LENGTH characters in each dotted component
+   memset(boundary_section, 'b', 128);
+   memcpy(boundary_section + 128, ".host", 6);
+
+   memcpy(boundary_context, "server.", 7);
+   memset(boundary_context + 7, 'b', 128);
+   memcpy(boundary_context + 135, ".host", 6);
+
+   memcpy(boundary_key_component, "server.primary.", 15);
+   memset(boundary_key_component + 15, 'b', 128);
+   boundary_key_component[143] = '\0';
+
+   // MISC_LENGTH - 1 characters, passes the length validation
+   memset(max_key, 'm', 127);
+   max_key[127] = '\0';
+
+   memset(buffer, 'Z', sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, long_key, sizeof(buffer)), 1,
+                      cleanup, "a 200-character plain key must be rejected");
+   MCTF_ASSERT_INT_EQ(buffer[0], 'Z', cleanup, "the output buffer must not be written for an oversized plain key");
+
+   memset(buffer, 'Z', sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, long_section, sizeof(buffer)), 1,
+                      cleanup, "a 195-character section must be rejected");
+   MCTF_ASSERT_INT_EQ(buffer[0], 'Z', cleanup, "the output buffer must not be written for an oversized section");
+
+   memset(buffer, 'Z', sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, long_context, sizeof(buffer)), 1,
+                      cleanup, "a 195-character context must be rejected");
+   MCTF_ASSERT_INT_EQ(buffer[0], 'Z', cleanup, "the output buffer must not be written for an oversized context");
+
+   memset(buffer, 'Z', sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, long_key_component, sizeof(buffer)), 1,
+                      cleanup, "a 195-character key component must be rejected");
+   MCTF_ASSERT_INT_EQ(buffer[0], 'Z', cleanup, "the output buffer must not be written for an oversized key component");
+
+   memset(buffer, 'Z', sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, boundary_key, sizeof(buffer)), 1,
+                      cleanup, "a key component of exactly MISC_LENGTH must be rejected");
+   MCTF_ASSERT_INT_EQ(buffer[0], 'Z', cleanup, "the output buffer must not be written for a MISC_LENGTH component");
+
+   memset(buffer, 'Z', sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, boundary_section, sizeof(buffer)), 1,
+                      cleanup, "a section of exactly MISC_LENGTH must be rejected");
+   MCTF_ASSERT_INT_EQ(buffer[0], 'Z', cleanup, "the output buffer must not be written for a MISC_LENGTH section");
+
+   memset(buffer, 'Z', sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, boundary_context, sizeof(buffer)), 1,
+                      cleanup, "a context of exactly MISC_LENGTH must be rejected");
+   MCTF_ASSERT_INT_EQ(buffer[0], 'Z', cleanup, "the output buffer must not be written for a MISC_LENGTH context");
+
+   memset(buffer, 'Z', sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, boundary_key_component, sizeof(buffer)), 1,
+                      cleanup, "a key component of exactly MISC_LENGTH must be rejected in a dotted key");
+   MCTF_ASSERT_INT_EQ(buffer[0], 'Z', cleanup, "the output buffer must not be written for a MISC_LENGTH dotted key component");
+
+   // MISC_LENGTH - 1 passes the length validation and falls through to the
+   // unknown-key lookup, exactly like any other unknown key.
+   memset(buffer, 'Z', sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, max_key, sizeof(buffer)), 1,
+                      cleanup, "an unknown key of MISC_LENGTH - 1 characters must be rejected as unknown");
+   MCTF_ASSERT_INT_EQ(buffer[0], 'Z', cleanup, "the output buffer must not be written for an unknown key");
+
+   // Valid keys keep working
+   memset(buffer, 0, sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, "host", sizeof(buffer)), 0,
+                      cleanup, "a valid key must still be accepted");
+   MCTF_ASSERT_STR_EQ(buffer, config->common.host, cleanup, "the valid key must return the configured value");
+
+   memset(buffer, 0, sizeof(buffer));
+   MCTF_ASSERT_INT_EQ(pgagroal_write_config_value(buffer, "pgagroal.host", sizeof(buffer)), 0,
+                      cleanup, "a valid dotted key must still be accepted");
+   MCTF_ASSERT_STR_EQ(buffer, config->common.host, cleanup, "the valid dotted key must return the configured value");
+
+cleanup:
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_configuration_conf_set_rejects_long_config_key)
+{
+   struct json* payload = NULL;
+   struct json* request = NULL;
+   struct json* outcome = NULL;
+   enum value_type type = ValueNone;
+   bool restart_required = true;
+   bool success = true;
+   char long_key[201];
+   char long_section[202];
+
+   memset(long_key, 'k', 200);
+   long_key[200] = '\0';
+
+   memset(long_section, 's', 195);
+   memcpy(long_section + 195, ".host", 6);
+
+   MCTF_ASSERT_INT_EQ(pgagroal_management_create_header(MANAGEMENT_CONFIG_SET,
+                                                        MANAGEMENT_COMPRESSION_NONE,
+                                                        MANAGEMENT_ENCRYPTION_NONE,
+                                                        MANAGEMENT_OUTPUT_FORMAT_TEXT,
+                                                        &payload), 0,
+                      cleanup, "unable to create the management header");
+   MCTF_ASSERT_INT_EQ(pgagroal_management_create_request(payload, &request), 0,
+                      cleanup, "unable to create the management request");
+
+   pgagroal_json_put(request, MANAGEMENT_ARGUMENT_CONFIG_KEY, (uintptr_t)long_key, ValueString);
+   pgagroal_json_put(request, MANAGEMENT_ARGUMENT_CONFIG_VALUE, (uintptr_t)"1", ValueString);
+
+   pgagroal_conf_set(NULL, -1, MANAGEMENT_COMPRESSION_NONE, MANAGEMENT_ENCRYPTION_NONE,
+                     payload, &restart_required, &success);
+
+   outcome = (struct json*)pgagroal_json_get(payload, MANAGEMENT_CATEGORY_OUTCOME);
+   MCTF_ASSERT_PTR_NONNULL(outcome, cleanup, "conf set must record a failure outcome");
+   MCTF_ASSERT_INT_EQ((int)pgagroal_json_get_typed(outcome, MANAGEMENT_ARGUMENT_STATUS, &type), (int)false,
+                      cleanup, "the outcome status must be false");
+   MCTF_ASSERT_INT_EQ(type, ValueBool, cleanup, "the outcome status must be a boolean");
+   MCTF_ASSERT_INT_EQ((int)pgagroal_json_get_typed(outcome, MANAGEMENT_ARGUMENT_ERROR, &type),
+                      MANAGEMENT_ERROR_CONF_SET_ERROR, cleanup,
+                      "the outcome error must be MANAGEMENT_ERROR_CONF_SET_ERROR");
+   MCTF_ASSERT_INT_EQ(type, ValueInt32, cleanup, "the outcome error must be an int32");
+
+   // The validation rejects the key before it is written, so the same payload
+   // can be reused for an oversized section.
+   pgagroal_json_put(request, MANAGEMENT_ARGUMENT_CONFIG_KEY, (uintptr_t)long_section, ValueString);
+
+   restart_required = true;
+   success = true;
+   pgagroal_conf_set(NULL, -1, MANAGEMENT_COMPRESSION_NONE, MANAGEMENT_ENCRYPTION_NONE,
+                     payload, &restart_required, &success);
+
+   outcome = (struct json*)pgagroal_json_get(payload, MANAGEMENT_CATEGORY_OUTCOME);
+   MCTF_ASSERT_PTR_NONNULL(outcome, cleanup, "conf set must record a failure outcome for an oversized section");
+   MCTF_ASSERT_INT_EQ((int)pgagroal_json_get_typed(outcome, MANAGEMENT_ARGUMENT_STATUS, &type), (int)false,
+                      cleanup, "the section outcome status must be false");
+   MCTF_ASSERT_INT_EQ(type, ValueBool, cleanup, "the section outcome status must be a boolean");
+   MCTF_ASSERT_INT_EQ((int)pgagroal_json_get_typed(outcome, MANAGEMENT_ARGUMENT_ERROR, &type),
+                      MANAGEMENT_ERROR_CONF_SET_ERROR, cleanup,
+                      "the section outcome error must be MANAGEMENT_ERROR_CONF_SET_ERROR");
+   MCTF_ASSERT_INT_EQ(type, ValueInt32, cleanup, "the section outcome error must be an int32");
+
+cleanup:
+   pgagroal_json_destroy(payload);
    MCTF_FINISH();
 }
 
