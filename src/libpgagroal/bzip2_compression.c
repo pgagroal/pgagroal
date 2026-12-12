@@ -120,5 +120,17 @@ pgagroal_bunzip2_string(unsigned char* compressed_buffer, size_t compressed_size
       return 1;
    }
 
+   char* final_buffer = realloc(*output_string, estimated_size + 1);
+   if (!final_buffer)
+   {
+      pgagroal_log_error("Bzip2: Reallocation failed");
+      free(*output_string);
+      *output_string = NULL;
+      return 1;
+   }
+
+   final_buffer[estimated_size] = '\0';
+   *output_string = final_buffer;
+
    return 0;
 }
