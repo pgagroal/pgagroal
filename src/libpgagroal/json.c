@@ -560,6 +560,7 @@ fill_value(char* str, char* key, uint64_t* index, struct json* o)
          {
             if (handle_escape_char(str, &idx, len, &ec_ch))
             {
+               free(val);
                goto error;
             }
             val = pgagroal_append_char(val, ec_ch);
@@ -570,6 +571,7 @@ fill_value(char* str, char* key, uint64_t* index, struct json* o)
       }
       if (idx == len)
       {
+         free(val);
          goto error;
       }
       if (val == NULL)

@@ -308,3 +308,27 @@ cleanup:
    pgagroal_json_destroy(array);
    MCTF_FINISH();
 }
+MCTF_TEST_NEGATIVE(test_json_parse_string_malformed_value_no_leak)
+{
+   struct json* obj = NULL;
+
+   MCTF_ASSERT(pgagroal_json_parse_string("{\"key\":\"abc\\x\"}", &obj) != 0, cleanup,
+               "invalid escape in string value should fail");
+   MCTF_ASSERT_PTR_NULL(obj, cleanup, "obj should remain NULL on invalid escape");
+
+   MCTF_ASSERT(pgagroal_json_parse_string("{\"key\":\"abc\\", &obj) != 0, cleanup,
+               "trailing backslash in string value should fail");
+   MCTF_ASSERT_PTR_NULL(obj, cleanup, "obj should remain NULL on trailing backslash");
+
+   MCTF_ASSERT(pgagroal_json_parse_string("{\"key\":\"unterminated", &obj) != 0, cleanup,
+               "unterminated string value should fail");
+   MCTF_ASSERT_PTR_NULL(obj, cleanup, "obj should remain NULL on unterminated string");
+
+   MCTF_ASSERT(pgagroal_json_parse_string("[\"abc\\x\"]", &obj) != 0, cleanup,
+               "invalid escape in array string value should fail");
+   MCTF_ASSERT_PTR_NULL(obj, cleanup, "obj should remain NULL on invalid array string");
+
+cleanup:
+   pgagroal_json_destroy(obj);
+   MCTF_FINISH();
+}
