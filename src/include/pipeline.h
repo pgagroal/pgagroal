@@ -36,6 +36,7 @@ extern "C" {
 #include <ev.h>
 #include <worker.h>
 
+#include <stdbool.h>
 #include <stdlib.h>
 
 #define PIPELINE_AUTO        -1
@@ -81,6 +82,15 @@ struct pipeline session_pipeline(void);
  * @return The structure
  */
 struct pipeline transaction_pipeline(void);
+
+/**
+ * Determine whether a client message requires DEALLOCATE ALL on backend return
+ * @param kind The PostgreSQL message kind
+ * @param msg The complete PostgreSQL wire message
+ * @return True if the message is a named Parse ('P') requiring cleanup, otherwise false
+ */
+bool
+pgagroal_pipeline_should_deallocate(char kind, char *msg);
 
 #ifdef __cplusplus
 }

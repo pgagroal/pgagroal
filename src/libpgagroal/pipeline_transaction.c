@@ -215,6 +215,18 @@ transaction_periodic(void)
 {
 }
 
+bool
+pgagroal_pipeline_should_deallocate(char kind, char* msg)
+{
+   if (kind == 'P' && msg != NULL)
+   {
+      char* ps = pgagroal_read_string(msg + 5);
+      return ps != NULL && !pgagroal_strcmp(ps, "");
+   }
+
+   return false;
+}
+
 static void
 transaction_server_message(char kind, char* msg, int msglen, void* arg)
 {
@@ -232,13 +244,9 @@ transaction_client_message(char kind, char* msg, int msglen __attribute__((unuse
    if (config->track_prepared_statements)
    {
       /* The P message tell us the prepared statement */
-      if (kind == 'P')
+      if (pgagroal_pipeline_should_deallocate(kind, msg))
       {
-         char* ps = pgagroal_read_string(msg + 5);
-         if (pgagroal_strcmp(ps, ""))
-         {
-            deallocate = true;
-         }
+         deallocate = true;
       }
    }
 
