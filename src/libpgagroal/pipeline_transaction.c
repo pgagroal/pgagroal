@@ -235,7 +235,7 @@ transaction_client_message(char kind, char* msg, int msglen __attribute__((unuse
       if (kind == 'P')
       {
          char* ps = pgagroal_read_string(msg + 5);
-         if (pgagroal_strcmp(ps, ""))
+         if (!pgagroal_strcmp(ps, ""))
          {
             deallocate = true;
          }
