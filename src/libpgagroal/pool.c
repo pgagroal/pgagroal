@@ -68,6 +68,10 @@ static void check_graceful_shutdown_trigger(void);
 static bool increase_connections(int best_rule);
 static bool fetch_descriptor(int slot);
 static bool holds_descriptor(int slot);
+static bool take_slot(int slot, pid_t owner);
+
+/* The slot this process has checked out, -1 if none */
+static int32_t checked_out_slot = -1;
 
 int pgagroal_known_fds[MAX_NUMBER_OF_CONNECTIONS];
 long long pgagroal_fd_generation = 0;
@@ -237,6 +241,7 @@ start:
    {
       config->connections[*slot].limit_rule = best_rule;
       config->connections[*slot].pid = getpid();
+      checked_out_slot = *slot;
 
       if (do_init)
       {
@@ -250,6 +255,7 @@ start:
             }
             config->connections[*slot].limit_rule = -1;
             config->connections[*slot].pid = -1;
+            checked_out_slot = -1;
             atomic_store(&config->states[*slot], STATE_NOTINIT);
 
             if (!fork())
@@ -286,6 +292,7 @@ start:
             }
             config->connections[*slot].limit_rule = -1;
             config->connections[*slot].pid = -1;
+            checked_out_slot = -1;
             atomic_store(&config->states[*slot], STATE_NOTINIT);
 
             pgagroal_prometheus_server_error(server);
@@ -334,8 +341,20 @@ start:
             }
             else
             {
-               atomic_store(&config->states[*slot], STATE_FREE);
-               goto retry;
+               /* Give the slot back; a flush may have taken it already */
+               checked_out_slot = -1;
+               if (take_slot(*slot, getpid()))
+               {
+                  signed char in_use = STATE_IN_USE;
+
+                  if (!atomic_compare_exchange_strong(&config->states[*slot], &in_use, STATE_FREE))
+                  {
+                     /* A flush marked the slot, so close the connection */
+                     pgagroal_log_debug("pgagroal_get_connection: Slot %d was marked by a flush", *slot);
+                     pgagroal_kill_connection(*slot, NULL);
+                  }
+               }
+               goto retry2;
             }
          }
 
@@ -662,17 +681,25 @@ pgagroal_return_connection(int slot, SSL* ssl, bool transaction_mode)
          pgagroal_disconnect(transfer_fd);
          transfer_fd = -1;
 
-         if (config->connections[slot].limit_rule >= 0)
+         checked_out_slot = -1;
+         if (!take_slot(slot, getpid()))
          {
-            atomic_fetch_sub(&config->limits[config->connections[slot].limit_rule].active_connections, 1);
+            /* A flush took the slot, and kills the connection */
+            pgagroal_log_debug("pgagroal_return_connection: Slot %d was taken by a flush", slot);
+            return 0;
          }
 
          config->connections[slot].new = false;
-         config->connections[slot].pid = -1;
          config->connections[slot].tx_mode = transaction_mode;
          memset(&config->connections[slot].appname, 0, sizeof(config->connections[slot].appname));
-         atomic_store(&config->states[slot], STATE_FREE);
-         atomic_fetch_sub(&config->active_connections, 1);
+
+         in_use = STATE_IN_USE;
+         if (!atomic_compare_exchange_strong(&config->states[slot], &in_use, STATE_FREE))
+         {
+            /* A flush marked the slot while it was given back, so close the connection */
+            pgagroal_log_debug("pgagroal_return_connection: Slot %d was marked by a flush", slot);
+            goto kill_connection;
+         }
 
          pgagroal_log_debug("Connection returned: slot=%d, active_connections=%d, gracefully=%s",
                             slot, atomic_load(&config->active_connections), config->gracefully ? "true" : "false");
@@ -710,6 +737,7 @@ pgagroal_kill_connection(int slot, SSL* ssl)
    int result = 0;
    int fd;
    int transfer_fd;
+   pid_t owner;
    struct main_configuration* config;
 
    config = (struct main_configuration*)shmem;
@@ -717,6 +745,26 @@ pgagroal_kill_connection(int slot, SSL* ssl)
    pgagroal_log_debug("pgagroal_kill_connection: Slot %d FD %d State %d PID %d",
                       slot, config->connections[slot].fd, atomic_load(&config->states[slot]),
                       config->connections[slot].pid);
+
+   /* A checked out slot is given back by the one process that takes it */
+   owner = config->connections[slot].pid;
+   if (slot == checked_out_slot)
+   {
+      owner = getpid();
+      checked_out_slot = -1;
+   }
+
+   if (owner != -1)
+   {
+      if (!take_slot(slot, owner))
+      {
+         /* A flush took the slot, and kills the connection */
+         pgagroal_log_debug("pgagroal_kill_connection: Slot %d was taken by a flush", slot);
+         return 0;
+      }
+
+      check_graceful_shutdown_trigger();
+   }
 
    pgagroal_tracking_event_slot(TRACKER_KILL_CONNECTION, slot);
 
@@ -793,19 +841,6 @@ pgagroal_kill_connection(int slot, SSL* ssl)
        * connections, where pid == -1 and the checkout counter was already
        * decremented on return. */
       atomic_fetch_sub(&config->limits[config->connections[slot].limit_rule].backend_connections, 1);
-   }
-
-   if (config->connections[slot].pid != -1)
-   {
-      if (config->connections[slot].limit_rule >= 0)
-      {
-         atomic_fetch_sub(&config->limits[config->connections[slot].limit_rule].active_connections, 1);
-      }
-
-      atomic_fetch_sub(&config->active_connections, 1);
-
-      // Check for graceful shutdown after killing connection
-      check_graceful_shutdown_trigger();
    }
 
    memset(&config->connections[slot].username, 0, sizeof(config->connections[slot].username));
@@ -1155,19 +1190,20 @@ pgagroal_flush(int mode, char* database)
             }
             else if (mode == FLUSH_ALL || mode == FLUSH_GRACEFULLY)
             {
-               pid_t pid = config->connections[i].pid;
-
-               if (mode == FLUSH_ALL && pid <= 0)
-               {
-                  /* A worker is taking or giving back the slot, and its pid isn't known */
-                  continue;
-               }
-
                if (atomic_compare_exchange_strong(&config->states[i], &in_use, STATE_FLUSH))
                {
                   if (mode == FLUSH_ALL)
                   {
-                     pgagroal_kill_pid(pid, SIGQUIT);
+                     pid_t owner = config->connections[i].pid;
+
+                     if (!take_slot(i, owner))
+                     {
+                        /* The worker is taking or giving back the slot; it sees STATE_FLUSH
+                         * and closes the connection itself */
+                        continue;
+                     }
+
+                     pgagroal_kill_pid(owner, SIGQUIT);
                      pgagroal_prometheus_connection_flush();
                      pgagroal_tracking_event_slot(TRACKER_FLUSH, i);
                      pgagroal_kill_connection(i, NULL);
@@ -1183,7 +1219,14 @@ pgagroal_flush(int mode, char* database)
                   signed char graceful = STATE_GRACEFULLY;
                   if (atomic_compare_exchange_strong(&config->states[i], &graceful, STATE_FLUSH))
                   {
-                     pgagroal_kill_pid(pid, SIGQUIT);
+                     pid_t owner = config->connections[i].pid;
+
+                     if (!take_slot(i, owner))
+                     {
+                        continue;
+                     }
+
+                     pgagroal_kill_pid(owner, SIGQUIT);
                      pgagroal_prometheus_connection_flush();
                      pgagroal_tracking_event_slot(TRACKER_FLUSH, i);
                      pgagroal_kill_connection(i, NULL);
@@ -1779,6 +1822,38 @@ remove_connection(char* username, char* database)
    }
 
    return false;
+}
+
+/**
+ * Take a checked out slot. The worker and a flush can both give back the
+ * same slot, so only the one that clears the pid does it
+ * @param slot The slot
+ * @param owner The pid that has the slot checked out
+ * @return true if we took the slot, and gave back the active connection
+ */
+static bool
+take_slot(int slot, pid_t owner)
+{
+   int expected = owner;
+   signed char rule;
+   struct main_configuration* config;
+
+   config = (struct main_configuration*)shmem;
+
+   if (owner <= 0 || !atomic_compare_exchange_strong(&config->connections[slot].pid, &expected, -1))
+   {
+      return false;
+   }
+
+   rule = config->connections[slot].limit_rule;
+   if (rule >= 0)
+   {
+      atomic_fetch_sub(&config->limits[rule].active_connections, 1);
+   }
+
+   atomic_fetch_sub(&config->active_connections, 1);
+
+   return true;
 }
 
 static void
