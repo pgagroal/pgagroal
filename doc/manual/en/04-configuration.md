@@ -16,6 +16,8 @@ The characters `#` and `;` can be used for comments; must be the first character
 
 The `Bool` data type supports the following values: `on`, `yes`, `1`, `true`, `off`, `no`, `0` and `false`.
 
+A path setting that is too long is rejected, and [**pgagroal**][pgagroal] will refuse to start. The limit is 127 characters for `log_path`, `unix_socket_dir`, `failover_script` and `failover_notify_script`, and 1023 characters for the `tls_*`, `metrics_*` and `pidfile` settings.
+
 See a [sample][sample] configuration for running [**pgagroal**][pgagroal] on `localhost`.
 
 ## pgagroal.conf

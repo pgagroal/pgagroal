@@ -113,6 +113,7 @@ static bool is_same_tls(struct server* s1, struct server* s2);
 static bool is_valid_config_key(const char* config_key, struct config_key_info* key_info);
 
 static bool key_in_section(char* wanted, char* section, char* key, bool global, bool* unknown);
+static int copy_path_value(char* dest, size_t size, char* key, char* value);
 static bool is_comment_line(char* line);
 static bool section_line(char* line, char* section);
 
@@ -262,6 +263,7 @@ pgagroal_read_configuration(void* shm, char* filename, bool emit_warnings)
    int idx_server = 0;
    struct server srv;
    bool has_main_section = false;
+   bool invalid_value = false;
 
    // the max number of sections allowed in the configuration
    // file is done by the max number of servers plus the main `pgagroal`
@@ -345,11 +347,17 @@ pgagroal_read_configuration(void* shm, char* filename, bool emit_warnings)
             if (key && value)
             {
                bool unknown = false;
+               int applied;
 
                //printf("\nSection <%s> key <%s> = <%s>", section, key, value);
 
                // apply the configuration setting
-               if (pgagroal_apply_main_configuration(config, &srv, section, key, value))
+               applied = pgagroal_apply_main_configuration(config, &srv, section, key, value);
+               if (applied == PGAGROAL_CONFIGURATION_VALUE_TOO_LONG)
+               {
+                  invalid_value = true;
+               }
+               else if (applied)
                {
                   unknown = true;
                }
@@ -402,6 +410,11 @@ pgagroal_read_configuration(void* shm, char* filename, bool emit_warnings)
    config->number_of_servers = idx_server;
 
    fclose(file);
+
+   if (invalid_value)
+   {
+      return PGAGROAL_CONFIGURATION_STATUS_KO;
+   }
 
    // check there is at least one main section
    if (!has_main_section)
@@ -1001,6 +1014,7 @@ pgagroal_vault_read_configuration(void* shm, char* filename, bool emit_warnings)
    int idx_server = 0;
    struct vault_server srv;
    bool has_vault_section = false;
+   bool invalid_value = false;
 
    // the max number of sections allowed in the configuration
    // file is done by the max number of servers plus the main `pgagroal`
@@ -1073,11 +1087,17 @@ pgagroal_vault_read_configuration(void* shm, char* filename, bool emit_warnings)
             if (key && value)
             {
                bool unknown = false;
+               int applied;
 
                //printf("\nSection <%s> key <%s> = <%s>", section, key, value);
 
                // apply the configuration setting
-               if (pgagroal_apply_vault_configuration(config, &srv, section, key, value))
+               applied = pgagroal_apply_vault_configuration(config, &srv, section, key, value);
+               if (applied == PGAGROAL_CONFIGURATION_VALUE_TOO_LONG)
+               {
+                  invalid_value = true;
+               }
+               else if (applied)
                {
                   unknown = true;
                }
@@ -1121,6 +1141,11 @@ pgagroal_vault_read_configuration(void* shm, char* filename, bool emit_warnings)
    }
 
    fclose(file);
+
+   if (invalid_value)
+   {
+      return PGAGROAL_CONFIGURATION_STATUS_KO;
+   }
 
    // check there is at least one main section
    if (!has_vault_section)
@@ -4426,6 +4451,32 @@ pgagroal_can_prefill(void)
 }
 
 /**
+ * Copy a path-like value into a setting, rejecting a value that does not fit
+ * instead of cutting it
+ * @param dest The setting
+ * @param size The size of the setting, including the terminating NUL
+ * @param key The name of the setting, used in the message
+ * @param value The value
+ * @return 0 on success, otherwise PGAGROAL_CONFIGURATION_VALUE_TOO_LONG
+ */
+static int
+copy_path_value(char* dest, size_t size, char* key, char* value)
+{
+   size_t length = strlen(value);
+
+   if (length > size - 1)
+   {
+      warnx("Value of <%s> is too long (%zu characters, maximum is %zu)", key, length, size - 1);
+      return PGAGROAL_CONFIGURATION_VALUE_TOO_LONG;
+   }
+
+   memset(dest, 0, size);
+   memcpy(dest, value, length);
+
+   return 0;
+}
+
+/**
  * Function to check if the specified key belongs to the right section.
  * The idea is to pass all the values read from the configuration file,
  * and a boolean parameter to check if the section the parameter belongs is global or not.
@@ -5812,6 +5863,7 @@ pgagroal_apply_main_configuration(struct main_configuration* config,
                                   char* value)
 {
    size_t max = 0;
+   int result = 0;
    bool unknown = false;
 
    //   pgagroal_log_trace( "Configuration setting [%s] <%s> -> <%s>", section, key, value );
@@ -5887,33 +5939,15 @@ pgagroal_apply_main_configuration(struct main_configuration* config,
    }
    else if (key_in_section("metrics_ca_file", section, key, true, NULL))
    {
-      memset(config->common.metrics_ca_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.metrics_ca_file, value, max);
+      result = copy_path_value(config->common.metrics_ca_file, MAX_PATH, key, value);
    }
    else if (key_in_section("metrics_cert_file", section, key, true, NULL))
    {
-      memset(config->common.metrics_cert_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.metrics_cert_file, value, max);
+      result = copy_path_value(config->common.metrics_cert_file, MAX_PATH, key, value);
    }
    else if (key_in_section("metrics_key_file", section, key, true, NULL))
    {
-      memset(config->common.metrics_key_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.metrics_key_file, value, max);
+      result = copy_path_value(config->common.metrics_key_file, MAX_PATH, key, value);
    }
    else if (key_in_section("metrics_cache_max_age", section, key, true, &unknown))
    {
@@ -5959,26 +5993,11 @@ pgagroal_apply_main_configuration(struct main_configuration* config,
    }
    else if (key_in_section("failover_script", section, key, true, &unknown))
    {
-      memset(config->failover_script, 0, MISC_LENGTH);
-      max = strlen(value);
-      if (max > MISC_LENGTH - 1)
-      {
-         max = MISC_LENGTH - 1;
-      }
-      memcpy(config->failover_script, value, max);
+      result = copy_path_value(config->failover_script, MISC_LENGTH, key, value);
    }
    else if (key_in_section("failover_notify_script", section, key, true, &unknown))
    {
-      memset(config->failover_notify_script, 0, MISC_LENGTH);
-      max = strlen(value);
-      if (max > MISC_LENGTH - 1)
-      {
-         fprintf(stderr, "Error: failover_notify_script path too long\n");
-      }
-      else
-      {
-         memcpy(config->failover_notify_script, value, max);
-      }
+      result = copy_path_value(config->failover_notify_script, MISC_LENGTH, key, value);
    }
    else if (key_in_section("auth_query", section, key, true, &unknown))
    {
@@ -6010,83 +6029,35 @@ pgagroal_apply_main_configuration(struct main_configuration* config,
    }
    else if (key_in_section("tls_ca_file", section, key, true, NULL))
    {
-      memset(config->common.tls_ca_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.tls_ca_file, value, max);
+      result = copy_path_value(config->common.tls_ca_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_ca_file", section, key, false, &unknown))
    {
-      memset(srv->tls_ca_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(srv->tls_ca_file, value, max);
+      result = copy_path_value(srv->tls_ca_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_crl_file", section, key, true, NULL))
    {
-      memset(config->common.tls_crl_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.tls_crl_file, value, max);
+      result = copy_path_value(config->common.tls_crl_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_crl_file", section, key, false, &unknown))
    {
-      memset(srv->tls_crl_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(srv->tls_crl_file, value, max);
+      result = copy_path_value(srv->tls_crl_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_cert_file", section, key, true, NULL))
    {
-      memset(config->common.tls_cert_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.tls_cert_file, value, max);
+      result = copy_path_value(config->common.tls_cert_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_cert_file", section, key, false, &unknown))
    {
-      memset(srv->tls_cert_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(srv->tls_cert_file, value, max);
+      result = copy_path_value(srv->tls_cert_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_key_file", section, key, true, NULL))
    {
-      memset(config->common.tls_key_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.tls_key_file, value, max);
+      result = copy_path_value(config->common.tls_key_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_key_file", section, key, false, &unknown))
    {
-      memset(srv->tls_key_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(srv->tls_key_file, value, max);
+      result = copy_path_value(srv->tls_key_file, MAX_PATH, key, value);
    }
    else if (key_in_section("blocking_timeout", section, key, true, &unknown))
    {
@@ -6242,13 +6213,7 @@ pgagroal_apply_main_configuration(struct main_configuration* config,
    }
    else if (key_in_section("pidfile", section, key, true, &unknown))
    {
-      memset(config->pidfile, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->pidfile, value, max);
+      result = copy_path_value(config->pidfile, MAX_PATH, key, value);
    }
    else if (key_in_section("allow_unknown_users", section, key, true, &unknown))
    {
@@ -6270,13 +6235,7 @@ pgagroal_apply_main_configuration(struct main_configuration* config,
    }
    else if (key_in_section("log_path", section, key, true, &unknown))
    {
-      memset(config->common.log_path, 0, MISC_LENGTH);
-      max = strlen(value);
-      if (max > MISC_LENGTH - 1)
-      {
-         max = MISC_LENGTH - 1;
-      }
-      memcpy(config->common.log_path, value, max);
+      result = copy_path_value(config->common.log_path, MISC_LENGTH, key, value);
    }
    else if (key_in_section("log_rotation_size", section, key, true, &unknown))
    {
@@ -6333,13 +6292,7 @@ pgagroal_apply_main_configuration(struct main_configuration* config,
    }
    else if (key_in_section("unix_socket_dir", section, key, true, &unknown))
    {
-      memset(config->unix_socket_dir, 0, MISC_LENGTH);
-      max = strlen(value);
-      if (max > MISC_LENGTH - 1)
-      {
-         max = MISC_LENGTH - 1;
-      }
-      memcpy(config->unix_socket_dir, value, max);
+      result = copy_path_value(config->unix_socket_dir, MISC_LENGTH, key, value);
    }
    else if (key_in_section("ev_backend", section, key, true, &unknown))
    {
@@ -6429,7 +6382,7 @@ pgagroal_apply_main_configuration(struct main_configuration* config,
    }
    else
    {
-      return 0;
+      return result;
    }
 }
 
@@ -6441,6 +6394,7 @@ pgagroal_apply_vault_configuration(struct vault_configuration* config,
                                    char* value)
 {
    size_t max = 0;
+   int result = 0;
    bool unknown = false;
 
    //   pgagroal_log_trace( "Configuration setting [%s] <%s> -> <%s>", section, key, value );
@@ -6512,33 +6466,15 @@ pgagroal_apply_vault_configuration(struct vault_configuration* config,
    }
    else if (key_in_section("tls_ca_file", section, key, true, &unknown))
    {
-      memset(config->common.tls_ca_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.tls_ca_file, value, max);
+      result = copy_path_value(config->common.tls_ca_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_cert_file", section, key, true, &unknown))
    {
-      memset(config->common.tls_cert_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.tls_cert_file, value, max);
+      result = copy_path_value(config->common.tls_cert_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_key_file", section, key, true, &unknown))
    {
-      memset(config->common.tls_key_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.tls_key_file, value, max);
+      result = copy_path_value(config->common.tls_key_file, MAX_PATH, key, value);
    }
    else if (key_in_section("tls_cert_auth_mode", section, key, true, &unknown))
    {
@@ -6564,33 +6500,15 @@ pgagroal_apply_vault_configuration(struct vault_configuration* config,
    }
    else if (key_in_section("metrics_ca_file", section, key, true, &unknown))
    {
-      memset(config->common.metrics_ca_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.metrics_ca_file, value, max);
+      result = copy_path_value(config->common.metrics_ca_file, MAX_PATH, key, value);
    }
    else if (key_in_section("metrics_cert_file", section, key, true, &unknown))
    {
-      memset(config->common.metrics_cert_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.metrics_cert_file, value, max);
+      result = copy_path_value(config->common.metrics_cert_file, MAX_PATH, key, value);
    }
    else if (key_in_section("metrics_key_file", section, key, true, &unknown))
    {
-      memset(config->common.metrics_key_file, 0, MAX_PATH);
-      max = strlen(value);
-      if (max > MAX_PATH - 1)
-      {
-         max = MAX_PATH - 1;
-      }
-      memcpy(config->common.metrics_key_file, value, max);
+      result = copy_path_value(config->common.metrics_key_file, MAX_PATH, key, value);
    }
    else if (key_in_section("metrics_cache_max_age", section, key, true, &unknown))
    {
@@ -6626,12 +6544,7 @@ pgagroal_apply_vault_configuration(struct vault_configuration* config,
    }
    else if (key_in_section("log_path", section, key, true, &unknown))
    {
-      max = strlen(value);
-      if (max > MISC_LENGTH - 1)
-      {
-         max = MISC_LENGTH - 1;
-      }
-      memcpy(config->common.log_path, value, max);
+      result = copy_path_value(config->common.log_path, MISC_LENGTH, key, value);
    }
    else if (key_in_section("log_rotation_size", section, key, true, &unknown))
    {
@@ -6685,7 +6598,7 @@ pgagroal_apply_vault_configuration(struct vault_configuration* config,
          unknown = true;
       }
    }
-   return 0;
+   return result;
 }
 
 int
