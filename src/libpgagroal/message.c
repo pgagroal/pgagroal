@@ -687,6 +687,81 @@ pgagroal_write_connection_refused_old(SSL* ssl, int socket)
 }
 
 int
+pgagroal_write_negotiate_protocol_version(SSL* ssl, int socket, struct message* startup)
+{
+   int32_t minor;
+   int32_t count = 0;
+   int offset = 8;
+   int size = 13;
+   size_t length;
+   char* name = NULL;
+   char* data = NULL;
+   struct message msg;
+   int status;
+
+   minor = pgagroal_get_request(startup) & 0xFFFF;
+
+   data = malloc(size + startup->length);
+   if (data == NULL)
+   {
+      pgagroal_log_fatal("Couldn't allocate memory while creating negotiate_protocol_version");
+      return MESSAGE_STATUS_ERROR;
+   }
+
+   /* Name/value pairs follow the version; collect the _pq_ option names */
+   while (offset < startup->length)
+   {
+      name = (char*)startup->data + offset;
+      length = strnlen(name, startup->length - offset);
+
+      if (length == 0 || offset + length >= startup->length)
+      {
+         break;
+      }
+
+      if (pgagroal_starts_with(name, "_pq_."))
+      {
+         memcpy(data + size, name, length + 1);
+         size += length + 1;
+         count++;
+      }
+
+      offset += length + 1;
+      offset += strnlen((char*)startup->data + offset, startup->length - offset) + 1;
+   }
+
+   if (minor == 0 && count == 0)
+   {
+      free(data);
+      return MESSAGE_STATUS_OK;
+   }
+
+   pgagroal_write_byte(data, 'v');
+   pgagroal_write_int32(data + 1, size - 1);
+   pgagroal_write_int32(data + 5, 196608);
+   pgagroal_write_int32(data + 9, count);
+
+   memset(&msg, 0, sizeof(struct message));
+
+   msg.kind = 'v';
+   msg.length = size;
+   msg.data = data;
+
+   if (ssl == NULL)
+   {
+      status = write_message(socket, &msg);
+   }
+   else
+   {
+      status = ssl_write_message(ssl, &msg);
+   }
+
+   free(data);
+
+   return status;
+}
+
+int
 pgagroal_write_bad_password(SSL* ssl, int socket, char* username)
 {
    int size = strlen(username);
