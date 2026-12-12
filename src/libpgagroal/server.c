@@ -383,6 +383,13 @@ pgagroal_server_query_execute(int server_idx, char* user, char* database, char* 
       goto error;
    }
 
+   /* 'R' | int32 length | int32 auth type */
+   if (msg->length < 9)
+   {
+      pgagroal_log_debug("server_query: Authentication message too short (%zd bytes)", msg->length);
+      goto error;
+   }
+
    auth_type_msg = ntohl(*(int*)(msg->data + 5));
    if (auth_type_msg == 0) /* Trust */
    {
@@ -429,10 +436,19 @@ pgagroal_server_query_execute(int server_idx, char* user, char* database, char* 
       }
 
       offset_p = 0;
-      while (offset_p < msg->length)
+      while (offset_p + 5 <= msg->length)
       {
          kind = pgagroal_read_byte(msg->data + offset_p);
          len = pgagroal_read_int32(msg->data + offset_p + 1);
+
+         /* Same check as query_system_identifier(): a length below 4 would
+            not move offset_p forward, and one past the end of the message
+            would read outside it. */
+         if (len < 4 || len > msg->length - offset_p - 1)
+         {
+            pgagroal_log_debug("server_query: Invalid message length %d from server %d", len, server_idx);
+            goto error;
+         }
 
          if (kind == 'Z')
          {
@@ -446,10 +462,6 @@ pgagroal_server_query_execute(int server_idx, char* user, char* database, char* 
          }
 
          offset_p += 1 + len;
-         if (offset_p >= msg->length)
-         {
-            break;
-         }
       }
 
       pgagroal_clear_message(msg);

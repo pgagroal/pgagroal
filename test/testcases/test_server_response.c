@@ -50,6 +50,10 @@
  * backend's response with the length field read off the wire. A fake
  * backend accepts one connection, does a trust login and answers the query
  * with the given bytes.
+ *
+ * #1194: pgagroal_server_query_execute() does the same walk over the
+ * messages that come before ReadyForQuery, so the startup_* tests send
+ * their own reply to the startup message instead.
  */
 
 static struct main_configuration* saved = NULL;
@@ -84,7 +88,7 @@ read_exact(int fd, char* buffer, int size)
 }
 
 static void
-fake_backend(int listen_fd, const char* response, int size)
+fake_backend(int listen_fd, const char* startup, int startup_size, const char* response, int size)
 {
    /* AuthenticationOk, then ReadyForQuery */
    const char ready[] = {'R', 0, 0, 0, 8, 0, 0, 0, 0, 'Z', 0, 0, 0, 5, 'I'};
@@ -113,9 +117,25 @@ fake_backend(int listen_fd, const char* response, int size)
       _exit(1);
    }
 
-   if (write(fd, ready, sizeof(ready)) != sizeof(ready))
+   if (startup == NULL)
+   {
+      startup = ready;
+      startup_size = sizeof(ready);
+   }
+
+   if (write(fd, startup, startup_size) != startup_size)
    {
       _exit(1);
+   }
+
+   /* No query is expected after a broken startup reply */
+   if (response == NULL)
+   {
+      while (read(fd, buffer, sizeof(buffer)) > 0)
+      {
+      }
+      close(fd);
+      _exit(0);
    }
 
    /* Query: 'Q' | int32 length | text */
@@ -144,7 +164,7 @@ fake_backend(int listen_fd, const char* response, int size)
 }
 
 static int
-start_fake_backend(const char* response, int size, pid_t* pid)
+start_fake_backend(const char* startup, int startup_size, const char* response, int size, pid_t* pid)
 {
    struct main_configuration* config;
    struct sockaddr_in addr;
@@ -176,7 +196,7 @@ start_fake_backend(const char* response, int size, pid_t* pid)
    *pid = fork();
    if (*pid == 0)
    {
-      fake_backend(fd, response, size);
+      fake_backend(fd, startup, startup_size, response, size);
    }
 
    close(fd);
@@ -351,7 +371,7 @@ run_identifier_case(const char* response, int size, char* identifier, size_t id_
    int ret;
    pid_t pid = -1;
 
-   if (start_fake_backend(response, size, &pid))
+   if (start_fake_backend(NULL, 0, response, size, &pid))
    {
       stop_fake_backend(pid);
       return 1;
@@ -449,7 +469,7 @@ run_probe_case(const char* response, int size, int auth_type)
    int ret;
    pid_t pid = -1;
 
-   if (start_fake_backend(response, size, &pid))
+   if (start_fake_backend(NULL, 0, response, size, &pid))
    {
       stop_fake_backend(pid);
       return 1;
@@ -505,6 +525,82 @@ MCTF_TEST(test_server_response_probe_overflow_length)
 
    MCTF_ASSERT_INT_EQ(run_probe_case(buffer, size, HEALTH_CHECK_AUTH_ERROR), 0, cleanup,
                       "a length of INT_MAX must be rejected without overflowing");
+
+cleanup:
+   MCTF_FINISH();
+}
+
+/* Returns 0 if the identifier check finished in time after the given reply
+   to the startup message, and the fake backend saw the connection closed */
+static int
+run_startup_case(const char* startup, int startup_size)
+{
+   struct main_configuration* config = (struct main_configuration*)shmem;
+   int ret;
+   pid_t pid = -1;
+
+   if (start_fake_backend(startup, startup_size, NULL, 0, &pid))
+   {
+      stop_fake_backend(pid);
+      return 1;
+   }
+
+   ret = check_identifiers();
+   if (config->servers[0].system_identifier[0] != '\0')
+   {
+      ret = 1;
+   }
+
+   if (stop_fake_backend(pid))
+   {
+      return 1;
+   }
+
+   return ret;
+}
+
+MCTF_TEST(test_server_response_startup_negative_length)
+{
+   char buffer[32];
+   int size;
+
+   /* AuthenticationOk, then a ParameterStatus with a length of -1 */
+   size = add_message(buffer, 0, 'R', 8, "\0\0\0\0", 4);
+   size = add_message(buffer, size, 'S', -1, "", 0);
+
+   MCTF_ASSERT_INT_EQ(run_startup_case(buffer, size), 0, cleanup,
+                      "a length of -1 before ReadyForQuery must be rejected without hanging");
+
+cleanup:
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_server_response_startup_overflow_length)
+{
+   char buffer[32];
+   int size;
+
+   /* AuthenticationOk, then a ParameterStatus with a length of INT_MAX */
+   size = add_message(buffer, 0, 'R', 8, "\0\0\0\0", 4);
+   size = add_message(buffer, size, 'S', INT_MAX, "", 0);
+
+   MCTF_ASSERT_INT_EQ(run_startup_case(buffer, size), 0, cleanup,
+                      "a length of INT_MAX before ReadyForQuery must be rejected without overflowing");
+
+cleanup:
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_server_response_startup_short_auth)
+{
+   char buffer[8];
+   int size;
+
+   /* An authentication message without the auth type */
+   size = add_message(buffer, 0, 'R', 4, "", 0);
+
+   MCTF_ASSERT_INT_EQ(run_startup_case(buffer, size), 0, cleanup,
+                      "an authentication message without the auth type must be rejected");
 
 cleanup:
    MCTF_FINISH();
