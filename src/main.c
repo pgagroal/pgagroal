@@ -446,7 +446,8 @@ main(int argc, char** argv)
          {"directory", required_argument, 0, 'D'},
          {"daemon", no_argument, 0, 'd'},
          {"version", no_argument, 0, 'V'},
-         {"help", no_argument, 0, '?'}
+         {"help", no_argument, 0, '?'},
+         {0, 0, 0, 0}
       };
       // clang-format on
       int option_index = 0;

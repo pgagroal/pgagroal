@@ -172,7 +172,8 @@ main(int argc, char** argv)
          {"length", required_argument, 0, 'l'},
          {"version", no_argument, 0, 'V'},
          {"format", required_argument, 0, 'F'},
-         {"help", no_argument, 0, '?'}
+         {"help", no_argument, 0, '?'},
+         {0, 0, 0, 0}
       };
       // clang-format on
 

@@ -441,7 +441,8 @@ main(int argc, char** argv)
             {"timeout", required_argument, 0, 'T'},
             {"verbose", no_argument, 0, 'v'},
             {"version", no_argument, 0, 'V'},
-            {"help", no_argument, 0, '?'}};
+            {"help", no_argument, 0, '?'},
+            {0, 0, 0, 0}};
 
       c = getopt_long(argc, argv, "vV?c:h:p:U:P:L:F:C:E:T:",
                       long_options, &option_index);

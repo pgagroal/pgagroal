@@ -34,6 +34,9 @@ OPTIONS
 -d, --daemon
   Run as a daemon
 
+-V, --version
+  Display version information
+
 -?, --help
   Display help
 

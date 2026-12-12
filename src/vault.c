@@ -690,6 +690,13 @@ shutdown_ports(void)
 }
 
 static void
+version(void)
+{
+   printf("pgagroal-vault %s\n", PGAGROAL_VERSION);
+   exit(0);
+}
+
+static void
 usage(void)
 {
    printf("pgagroal-vault %s\n", PGAGROAL_VERSION);
@@ -704,6 +711,7 @@ usage(void)
    printf("                                     Default: %s\n", PGAGROAL_DEFAULT_VAULT_CONF_FILE);
    printf("  -u, --users  USERS_FILE            Set the password for the admin user of management port\n");
    printf("  -d, --daemon                       Run as a daemon\n");
+   printf("  -V, --version                      Display version information\n");
    printf("  -?, --help                         Display help\n");
    printf("\n");
    printf("pgagroal: %s\n", PGAGROAL_HOMEPAGE);
@@ -735,9 +743,11 @@ main(int argc, char** argv)
             {"config", required_argument, 0, 'c'},
             {"users", required_argument, 0, 'u'},
             {"daemon", no_argument, 0, 'd'},
-            {"help", no_argument, 0, '?'}};
+            {"version", no_argument, 0, 'V'},
+            {"help", no_argument, 0, '?'},
+            {0, 0, 0, 0}};
 
-      c = getopt_long(argc, argv, "?c:u:d",
+      c = getopt_long(argc, argv, "?c:u:dV",
                       long_options, &option_index);
 
       if (c == -1)
@@ -755,6 +765,9 @@ main(int argc, char** argv)
             break;
          case 'd':
             daemon = 1;
+            break;
+         case 'V':
+            version();
             break;
          case '?':
             usage();
