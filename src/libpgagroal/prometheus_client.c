@@ -327,7 +327,7 @@ decode_chunked_body(const char* chunked, size_t chunked_size, char** body, size_
          break;
       }
 
-      if (offset + chunk_length + 2 > chunked_size)
+      if (chunked_size - offset < 2 || chunk_length > chunked_size - offset - 2)
       {
          free(output);
          return 1;
