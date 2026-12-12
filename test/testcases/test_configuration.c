@@ -1156,3 +1156,106 @@ cleanup:
    pgagroal_json_destroy(res);
    MCTF_FINISH();
 }
+
+MCTF_TEST(test_configuration_reload_preserves_server_system_identifier)
+{
+   char conf_path[] = "/tmp/pgagroal_reload_conf_XXXXXX";
+   char hba_path[] = "/tmp/pgagroal_reload_hba_XXXXXX";
+   struct main_configuration* config = (struct main_configuration*)shmem;
+   struct main_configuration* saved_config = NULL;
+   FILE* conf_file = NULL;
+   FILE* hba_file = NULL;
+   int conf_fd = -1;
+   int hba_fd = -1;
+   bool unlink_conf = false;
+   bool unlink_hba = false;
+   bool reload_required = false;
+   bool health_changed = false;
+
+   saved_config = (struct main_configuration*)malloc(sizeof(struct main_configuration));
+   MCTF_ASSERT_PTR_NONNULL(saved_config, cleanup, "malloc failed for saved_config");
+   memcpy(saved_config, config, sizeof(struct main_configuration));
+
+   conf_fd = mkstemp(conf_path);
+   MCTF_ASSERT(conf_fd != -1, cleanup, "mkstemp failed for the scratch config file");
+   unlink_conf = true;
+   conf_file = fdopen(conf_fd, "w");
+   MCTF_ASSERT_PTR_NONNULL(conf_file, cleanup, "fdopen failed for the scratch config file");
+   conf_fd = -1;
+
+   fprintf(conf_file, "[pgagroal]\n");
+   fprintf(conf_file, "host = localhost\n");
+   fprintf(conf_file, "port = 2345\n");
+   fprintf(conf_file, "unix_socket_dir = /tmp\n");
+   fprintf(conf_file, "max_connections = 4\n");
+   fprintf(conf_file, "\n");
+   fprintf(conf_file, "[postgres]\n");
+   fprintf(conf_file, "host = localhost\n");
+   fprintf(conf_file, "port = 5432\n");
+   fclose(conf_file);
+   conf_file = NULL;
+
+   hba_fd = mkstemp(hba_path);
+   MCTF_ASSERT(hba_fd != -1, cleanup, "mkstemp failed for the scratch hba file");
+   unlink_hba = true;
+   hba_file = fdopen(hba_fd, "w");
+   MCTF_ASSERT_PTR_NONNULL(hba_file, cleanup, "fdopen failed for the scratch hba file");
+   hba_fd = -1;
+
+   fprintf(hba_file, "host    all all all trust\n");
+   fclose(hba_file);
+   hba_file = NULL;
+
+   memset(config, 0, sizeof(struct main_configuration));
+   pgagroal_init_configuration(config);
+   pgagroal_snprintf(&config->common.configuration_path[0], MAX_PATH, "%s", conf_path);
+   pgagroal_snprintf(&config->hba_path[0], MAX_PATH, "%s", hba_path);
+   MCTF_ASSERT_INT_EQ(pgagroal_read_configuration(config, conf_path, false), 0,
+                      cleanup, "pgagroal_read_configuration failed");
+   MCTF_ASSERT_INT_EQ(pgagroal_read_hba_configuration(config, hba_path), 0,
+                      cleanup, "pgagroal_read_hba_configuration failed");
+   MCTF_ASSERT_INT_EQ(pgagroal_validate_configuration(config, false, false), 0,
+                      cleanup, "pgagroal_validate_configuration failed");
+
+   pgagroal_snprintf(&config->servers[0].system_identifier[0],
+                     sizeof(config->servers[0].system_identifier),
+                     "%s", "7348901234567890123");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_reload_configuration(&reload_required, &health_changed), 0,
+                      cleanup, "pgagroal_reload_configuration failed");
+   MCTF_ASSERT(!reload_required, cleanup, "reload should not require restart");
+   MCTF_ASSERT_STR_EQ(config->servers[0].system_identifier, "7348901234567890123",
+                      cleanup, "reload should preserve existing server system_identifier");
+
+cleanup:
+   if (saved_config != NULL)
+   {
+      memcpy(config, saved_config, sizeof(struct main_configuration));
+      free(saved_config);
+   }
+   if (conf_file != NULL)
+   {
+      fclose(conf_file);
+   }
+   else if (conf_fd != -1)
+   {
+      close(conf_fd);
+   }
+   if (hba_file != NULL)
+   {
+      fclose(hba_file);
+   }
+   else if (hba_fd != -1)
+   {
+      close(hba_fd);
+   }
+   if (unlink_conf)
+   {
+      unlink(conf_path);
+   }
+   if (unlink_hba)
+   {
+      unlink(hba_path);
+   }
+   MCTF_FINISH();
+}
