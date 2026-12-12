@@ -385,3 +385,40 @@ cleanup:
    }
    MCTF_FINISH();
 }
+
+MCTF_TEST(test_utils_resolve_path)
+{
+   char* resolved = NULL;
+
+   MCTF_ASSERT_INT_EQ(setenv("PGAGROAL_TEST_VAR", "/var/lib/pgagroal", 1), 0, cleanup, "setenv failed");
+   unsetenv("PGAGROAL_TEST_UNSET_VAR");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_resolve_path("$PGAGROAL_TEST_VAR", &resolved), 0, cleanup, "trailing env var should resolve");
+   MCTF_ASSERT_PTR_NONNULL(resolved, cleanup, "resolved path must not be NULL");
+   MCTF_ASSERT_STR_EQ(resolved, "/var/lib/pgagroal", cleanup, "trailing env var mismatch");
+   free(resolved);
+   resolved = NULL;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_resolve_path("/prefix$PGAGROAL_TEST_VAR", &resolved), 0, cleanup, "prefixed trailing env var should resolve");
+   MCTF_ASSERT_PTR_NONNULL(resolved, cleanup, "resolved path must not be NULL");
+   MCTF_ASSERT_STR_EQ(resolved, "/prefix/var/lib/pgagroal", cleanup, "prefixed trailing env var mismatch");
+   free(resolved);
+   resolved = NULL;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_resolve_path("/prefix/$PGAGROAL_TEST_UNSET_VAR", &resolved), 1, cleanup, "unset env var should return error");
+   MCTF_ASSERT_PTR_NULL(resolved, cleanup, "resolved path should remain NULL on error");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_resolve_path("path\\", &resolved), 1, cleanup, "trailing backslash should return error");
+   MCTF_ASSERT_PTR_NULL(resolved, cleanup, "resolved path should remain NULL on error");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_resolve_path("/etc/pgagroal/pgagroal.conf", &resolved), 0, cleanup, "valid literal path should resolve");
+   MCTF_ASSERT_PTR_NONNULL(resolved, cleanup, "resolved path must not be NULL");
+   MCTF_ASSERT_STR_EQ(resolved, "/etc/pgagroal/pgagroal.conf", cleanup, "literal path mismatch");
+   free(resolved);
+   resolved = NULL;
+
+cleanup:
+   unsetenv("PGAGROAL_TEST_VAR");
+   free(resolved);
+   MCTF_FINISH();
+}
