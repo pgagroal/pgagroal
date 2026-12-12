@@ -65,11 +65,15 @@ static int scrape_limit_backend(int metrics_port, char* host, char* user, char* 
 static int compute_client_watchdog(struct main_configuration* config, int hold_seconds);
 static int execute_pgbench(char* user, char* database, bool select_only, bool reconnect, int client_count, int thread_count, int transaction_count);
 
+static size_t shmem_size = 0;
+
 int
 pgagroal_tsclient_init(char* base_dir)
 {
    int ret;
    size_t size;
+   size_t tmp_size = 0;
+   void* tmp_shmem = NULL;
    char* configuration_path = NULL;
    char* limit_path = NULL;
 
@@ -83,6 +87,7 @@ pgagroal_tsclient_init(char* base_dir)
    {
       goto error;
    }
+   shmem_size = size;
    pgagroal_init_configuration(shmem);
    // Try reading configuration from the configuration path
    if (configuration_path != NULL)
@@ -109,6 +114,18 @@ pgagroal_tsclient_init(char* base_dir)
       free(limit_path);
    }
 
+   if (pgagroal_resize_shared_memory(shmem_size, shmem, &tmp_size, &tmp_shmem))
+   {
+      goto error;
+   }
+   if (pgagroal_destroy_shared_memory(shmem, shmem_size) == -1)
+   {
+      pgagroal_destroy_shared_memory(tmp_shmem, tmp_size);
+      goto error;
+   }
+   shmem_size = tmp_size;
+   shmem = tmp_shmem;
+
    pgagroal_start_logging();
 
    free(configuration_path);
@@ -123,7 +140,8 @@ pgagroal_tsclient_destroy()
 {
    size_t size;
 
-   size = sizeof(struct main_configuration);
+   size = shmem_size > 0 ? shmem_size : sizeof(struct main_configuration);
+   shmem_size = 0;
    pgagroal_stop_logging();
    return pgagroal_destroy_shared_memory(shmem, size);
 }
