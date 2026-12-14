@@ -295,10 +295,19 @@ server_probe(int server_idx, bool* up, int* auth_type)
       }
 
       offset_q = 0;
-      while (offset_q < msg->length)
+      while (offset_q + 5 <= msg->length)
       {
          type_q = pgagroal_read_byte(msg->data + offset_q);
          len_q = pgagroal_read_int32(msg->data + offset_q + 1);
+
+         /* The length is read off the wire. Compared by subtraction so a
+            large value can't overflow offset_q, and a value below 4 would
+            not move offset_q forward. */
+         if (len_q < 4 || len_q > msg->length - offset_q - 1)
+         {
+            pgagroal_log_debug("Health: Invalid message length %d from server %d", len_q, server_idx);
+            goto error;
+         }
 
          if (type_q == 'T' || type_q == 'C' || type_q == 'D')
          {
