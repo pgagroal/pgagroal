@@ -60,6 +60,7 @@ struct hold_thread_args
 static char* get_configuration_path();
 static char* get_databases_path();
 static char* get_log_file_path();
+static char* get_cli_command(char* args);
 static void* hold_thread_main(void* arg);
 static int scrape_limit_backend(int metrics_port, char* host, char* user, char* database);
 static int compute_client_watchdog(struct main_configuration* config, int hold_seconds);
@@ -731,14 +732,13 @@ get_log_file_path()
    return log_file_path;
 }
 
-int
-pgagroal_tsclient_execute_cli(char* args)
+static char*
+get_cli_command(char* args)
 {
    char* configuration_path = NULL;
    char* cmd = NULL;
    char* conf = NULL;
    char* bin_dir = NULL;
-   int ret;
 
    /* Target the running instance's own config (exported by the test harness) so
     * the CLI reaches the same management endpoint; fall back to the tsclient
@@ -751,7 +751,7 @@ pgagroal_tsclient_execute_cli(char* args)
    }
    if (conf == NULL)
    {
-      return 1;
+      return NULL;
    }
 
    /* pgagroal-cli is not installed on PATH during tests; the harness exports its
@@ -768,10 +768,26 @@ pgagroal_tsclient_execute_cli(char* args)
    cmd = pgagroal_append_char(cmd, ' ');
    cmd = pgagroal_append(cmd, args);
 
+   free(configuration_path);
+
+   return cmd;
+}
+
+int
+pgagroal_tsclient_execute_cli(char* args)
+{
+   char* cmd = NULL;
+   int ret;
+
+   cmd = get_cli_command(args);
+   if (cmd == NULL)
+   {
+      return 1;
+   }
+
    ret = system(cmd);
 
    free(cmd);
-   free(configuration_path);
 
    return (ret == 0) ? 0 : 1;
 }
@@ -820,4 +836,82 @@ pgagroal_tsclient_cli_during_hold(char* user, char* database, char* cli_args, in
    }
 
    return cli_rc;
+}
+
+int
+pgagroal_tsclient_cli_between_queries(char* user, char* database, char* cli_args)
+{
+   struct main_configuration* config = NULL;
+   const char* password = NULL;
+   char* cli = NULL;
+   char* cmd = NULL;
+   char line[BUFFER_SIZE];
+   bool cli_ok = false;
+   FILE* output = NULL;
+   int status;
+
+   config = (struct main_configuration*)shmem;
+
+   cli = get_cli_command(cli_args);
+   if (cli == NULL)
+   {
+      return 1;
+   }
+
+   /* Same precedence used by pgagroal_tsclient_execute_pgbench */
+   password = getenv("PGPASSWORD");
+   if (password == NULL)
+   {
+      password = getenv("PG_USER_PASSWORD");
+   }
+   if (password == NULL)
+   {
+      password = getenv("PG_UTF8_USER_PASSWORD");
+   }
+
+   if (password != NULL && strlen(password) > 0)
+   {
+      cmd = pgagroal_append(cmd, "PGPASSWORD=");
+      cmd = pgagroal_append(cmd, (char*)password);
+      cmd = pgagroal_append_char(cmd, ' ');
+   }
+
+   /* psql runs its -c options in order in one session, so the CLI (\!) always
+    * runs between the two queries, while the client is connected. The sleep
+    * lets main finish the work that the CLI started. */
+   cmd = pgagroal_append(cmd, "timeout -k 5 ");
+   cmd = pgagroal_append_int(cmd, compute_client_watchdog(config, 1));
+   cmd = pgagroal_append(cmd, " psql -h ");
+   cmd = pgagroal_append(cmd, config->common.host);
+   cmd = pgagroal_append(cmd, " -p ");
+   cmd = pgagroal_append_int(cmd, config->common.port);
+   cmd = pgagroal_append(cmd, " -U ");
+   cmd = pgagroal_append(cmd, user);
+   cmd = pgagroal_append(cmd, " -d ");
+   cmd = pgagroal_append(cmd, database);
+   cmd = pgagroal_append(cmd, " -v ON_ERROR_STOP=1 -X -A -t -c 'SELECT 1;' -c '\\! ");
+   cmd = pgagroal_append(cmd, cli);
+   cmd = pgagroal_append(cmd, " && echo cli-succeeded; sleep 1' -c 'SELECT 2;' 2>&1 < /dev/null");
+
+   free(cli);
+
+   output = popen(cmd, "r");
+   free(cmd);
+   if (output == NULL)
+   {
+      return 1;
+   }
+
+   while (fgets(line, sizeof(line), output) != NULL)
+   {
+      if (strstr(line, "cli-succeeded") != NULL)
+      {
+         cli_ok = true;
+      }
+   }
+
+   status = pclose(output);
+
+   /* If the CLI failed, the second query would trivially succeed */
+   return (status == 0 && cli_ok) ? 0 : 1;
 }
