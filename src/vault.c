@@ -921,6 +921,11 @@ read_users_path:
       {
          exit(1);
       }
+
+      if (pgagroal_redirect_stdio())
+      {
+         exit(1);
+      }
    }
 
    // -- Validate TLS configuration if enabled --

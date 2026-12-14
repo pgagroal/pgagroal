@@ -2673,3 +2673,33 @@ pgagroal_is_database_reserved(char* database)
 
    return false;
 }
+
+int
+pgagroal_redirect_stdio(void)
+{
+   int fd;
+
+   fd = open("/dev/null", O_RDWR);
+   if (fd < 0)
+   {
+      return 1;
+   }
+
+   if (dup2(fd, STDIN_FILENO) < 0 ||
+       dup2(fd, STDOUT_FILENO) < 0 ||
+       dup2(fd, STDERR_FILENO) < 0)
+   {
+      if (fd > STDERR_FILENO)
+      {
+         close(fd);
+      }
+      return 1;
+   }
+
+   if (fd > STDERR_FILENO)
+   {
+      close(fd);
+   }
+
+   return 0;
+}
