@@ -479,6 +479,74 @@ pgagroal_parse_message(struct pgagroal_message_state* state,
    }
 }
 
+int
+pgagroal_find_terminate_offset(const struct pgagroal_message_state* state,
+                               const char* data,
+                               int length)
+{
+   char header[5];
+   int header_len;
+   int payload_remaining;
+   int offset = 0;
+
+   if (state == NULL || data == NULL || length <= 0)
+   {
+      return -1;
+   }
+
+   if (state->header_len > 0 && pgagroal_read_byte((void*)state->header) == 'X')
+   {
+      return 0;
+   }
+
+   memcpy(header, state->header, 5);
+   header_len = state->header_len;
+   payload_remaining = state->payload_remaining;
+
+   while (offset < length)
+   {
+      if (header_len < 5)
+      {
+         if (header_len == 0 && pgagroal_read_byte((void*)(data + offset)) == 'X')
+         {
+            return offset;
+         }
+
+         int n = MIN(5 - header_len, length - offset);
+         memcpy(header + header_len, data + offset, n);
+         header_len += n;
+         offset += n;
+
+         if (header_len < 5)
+         {
+            break;
+         }
+
+         int msglen = pgagroal_read_int32(header + 1);
+         if (msglen < 4 || msglen > INT_MAX - 4)
+         {
+            break;
+         }
+
+         payload_remaining = (msglen + 1) - 5;
+      }
+
+      if (payload_remaining > 0)
+      {
+         int to_consume = MIN(payload_remaining, length - offset);
+         offset += to_consume;
+         payload_remaining -= to_consume;
+      }
+
+      if (payload_remaining == 0 && header_len == 5)
+      {
+         header_len = 0;
+      }
+   }
+
+   return -1;
+}
+
 void
 pgagroal_pipeline_server_rfq(char kind, char* msg,
                              int msglen,
