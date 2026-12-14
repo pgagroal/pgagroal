@@ -44,8 +44,6 @@ extern "C" {
 #define CONNECTION_TRANSFER    0
 #define CONNECTION_RETURN      1
 #define CONNECTION_KILL        2
-#define CONNECTION_CLIENT_FD   3
-#define CONNECTION_REMOVE_FD   4
 #define CONNECTION_CLIENT_DONE 5
 #define CONNECTION_GET_FD      6
 
@@ -56,14 +54,6 @@ extern "C" {
  */
 int
 pgagroal_connection_get(int* client_fd);
-
-/**
- * Connection: Get a connection based on a PID
- * @param client_fd The client descriptor
- * @return 0 upon success, otherwise 1
- */
-int
-pgagroal_connection_get_pid(pid_t pid, int* client_fd);
 
 /**
  * Connection: Opetation id write

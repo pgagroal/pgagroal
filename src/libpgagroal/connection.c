@@ -91,40 +91,6 @@ error:
 }
 
 int
-pgagroal_connection_get_pid(pid_t pid, int* client_fd)
-{
-   char* f = NULL;
-   int fd;
-   struct main_configuration* config;
-
-   config = (struct main_configuration*)shmem;
-
-   *client_fd = -1;
-
-   f = pgagroal_append(f, ".s.pgagroal.");
-   f = pgagroal_append_int(f, (int)pid);
-
-   if (pgagroal_connect_unix_socket(config->unix_socket_dir, f, &fd))
-   {
-      pgagroal_log_warn("pgagroal_management_transfer_connection: get_pid connect = %d, pid = %d, f = [%s]", fd, pid, f);
-      errno = 0;
-      goto error;
-   }
-
-   *client_fd = fd;
-
-   free(f);
-
-   return 0;
-
-error:
-
-   free(f);
-
-   return 1;
-}
-
-int
 pgagroal_connection_id_write(int client_fd, int id)
 {
    char buf4[4];
