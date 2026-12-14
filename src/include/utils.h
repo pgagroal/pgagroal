@@ -854,6 +854,14 @@ pgagroal_is_username_reserved(char* username);
 bool
 pgagroal_is_database_reserved(char* database);
 
+/**
+ * Redirect standard input, output, and error file descriptors (0, 1, 2)
+ * to /dev/null when daemonizing.
+ * @return 0 on success, 1 on failure
+ */
+int
+pgagroal_redirect_stdio(void);
+
 #ifdef __cplusplus
 }
 #endif

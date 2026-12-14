@@ -35,10 +35,13 @@
 #include <zstandard_compression.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -459,5 +462,106 @@ MCTF_TEST_NEGATIVE(test_compression_string_null_and_invalid)
 
 cleanup:
    free(z);
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_utils_redirect_stdio)
+{
+   int out_pipe[2] = {-1, -1};
+   int sync_pipe[2] = {-1, -1};
+   pid_t pid = -1;
+   int status = 0;
+   char buf[16];
+   ssize_t n;
+
+   MCTF_ASSERT_INT_EQ(pipe(out_pipe), 0, cleanup, "pipe(out_pipe) failed");
+   MCTF_ASSERT_INT_EQ(pipe(sync_pipe), 0, cleanup, "pipe(sync_pipe) failed");
+
+   pid = fork();
+   MCTF_ASSERT(pid >= 0, cleanup, "fork failed");
+
+   if (pid == 0)
+   {
+      struct stat null_st;
+      struct stat fd_st;
+      char ok = 1;
+
+      close(out_pipe[0]);
+      close(sync_pipe[1]);
+
+      if (dup2(out_pipe[1], STDOUT_FILENO) < 0 ||
+          dup2(out_pipe[1], STDERR_FILENO) < 0)
+      {
+         _exit(2);
+      }
+      close(out_pipe[1]);
+
+      if (pgagroal_redirect_stdio() != 0)
+      {
+         _exit(3);
+      }
+
+      if (stat("/dev/null", &null_st) != 0)
+      {
+         _exit(4);
+      }
+
+      for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++)
+      {
+         if (fstat(fd, &fd_st) != 0 ||
+             fd_st.st_dev != null_st.st_dev ||
+             fd_st.st_ino != null_st.st_ino)
+         {
+            ok = 0;
+         }
+      }
+
+      /* Stay alive until parent verifies pipe EOF */
+      if (read(sync_pipe[0], &buf[0], 1) < 0)
+      {
+         ok = 0;
+      }
+      close(sync_pipe[0]);
+
+      _exit(ok ? 0 : 5);
+   }
+
+   close(out_pipe[1]);
+   out_pipe[1] = -1;
+   close(sync_pipe[0]);
+   sync_pipe[0] = -1;
+
+   /* Parent must observe immediate EOF while child is still running */
+   n = read(out_pipe[0], buf, sizeof(buf));
+   MCTF_ASSERT_INT_EQ((int)n, 0, cleanup, "expected EOF on stdout/stderr pipe after stdio redirect");
+
+   /* Signal child to exit and verify its fd checks passed */
+   MCTF_ASSERT_INT_EQ((int)write(sync_pipe[1], "x", 1), 1, cleanup, "failed to signal child");
+   MCTF_ASSERT(waitpid(pid, &status, 0) == pid, cleanup, "waitpid failed");
+   pid = -1;
+   MCTF_ASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0, cleanup, "child stdio verification failed");
+
+cleanup:
+   if (out_pipe[0] >= 0)
+   {
+      close(out_pipe[0]);
+   }
+   if (out_pipe[1] >= 0)
+   {
+      close(out_pipe[1]);
+   }
+   if (sync_pipe[0] >= 0)
+   {
+      close(sync_pipe[0]);
+   }
+   if (sync_pipe[1] >= 0)
+   {
+      close(sync_pipe[1]);
+   }
+   if (pid > 0)
+   {
+      kill(pid, SIGKILL);
+      waitpid(pid, NULL, 0);
+   }
    MCTF_FINISH();
 }

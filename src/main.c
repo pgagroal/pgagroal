@@ -1144,6 +1144,11 @@ read_superuser_path:
       {
          exit(1);
       }
+
+      if (pgagroal_redirect_stdio())
+      {
+         exit(1);
+      }
    }
 
    create_pidfile_or_exit();
