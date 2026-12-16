@@ -275,6 +275,17 @@ int
 pgagroal_write_connection_refused_old(SSL* ssl, int socket);
 
 /**
+ * Write a NegotiateProtocolVersion message if the startup message asks for
+ * a minor protocol version newer than 3.0 or for _pq_ protocol options
+ * @param ssl The SSL struct
+ * @param socket The socket descriptor
+ * @param startup The startup message
+ * @return MESSAGE_STATUS_OK upon success, otherwise MESSAGE_STATUS_ERROR
+ */
+int
+pgagroal_write_negotiate_protocol_version(SSL* ssl, int socket, struct message* startup);
+
+/**
  * Write a bad password message
  * @param ssl The SSL struct
  * @param socket The socket descriptor
