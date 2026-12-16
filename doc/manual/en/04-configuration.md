@@ -70,7 +70,7 @@ The available keys and their accepted values are reported in the table below.
 | ev_backend | `auto` | String | No | Select the event backend to use. Valid options: `auto`, `io_uring`, `epoll` and `kqueue` |
 | keep_alive | on | Bool | No | Have `SO_KEEPALIVE` on sockets |
 | nodelay | on | Bool | No | Have `TCP_NODELAY` on sockets |
-| backlog | `max_connections` / 4 | Int | No | The backlog for `listen()`. Minimum `16` |
+| backlog | `max_connections` * 2 | Int | No | The backlog for `listen()`. The calculated default is at least `128` |
 | hugepage | `try` | String | No | Huge page support (`off`, `try`, `on`) |
 | tracker | off | Bool | No | Track connection lifecycle |
 | track_prepared_statements | off | Bool | No | Track prepared statements (transaction pooling) |
