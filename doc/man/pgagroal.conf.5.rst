@@ -209,7 +209,7 @@ nodelay
   Have TCP_NODELAY on sockets. Default is on
 
 backlog
-  The backlog for listen(). Minimum 16. Default is max_connections / 4
+  The backlog for listen(). Default is max_connections * 2, but at least 128
 
 hugepage
   Huge page support. Default is try
