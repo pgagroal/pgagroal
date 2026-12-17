@@ -494,11 +494,6 @@ pgagroal_validate_configuration(void* shm, bool has_unix_socket, bool has_main_s
       }
    }
 
-   if (config->backlog <= 0)
-   {
-      config->backlog = MAX(config->max_connections / 4, 16);
-   }
-
    if (!pgagroal_time_is_valid(config->common.authentication_timeout))
    {
       config->common.authentication_timeout = PGAGROAL_TIME_SEC(DEFAULT_AUTHENTICATION_TIMEOUT);
@@ -556,6 +551,14 @@ pgagroal_validate_configuration(void* shm, bool has_unix_socket, bool has_main_s
    {
       pgagroal_log_warn("pgagroal: max_connections (%d) is greater than allowed (%d)", config->max_connections, MAX_NUMBER_OF_CONNECTIONS);
       config->max_connections = MAX_NUMBER_OF_CONNECTIONS;
+   }
+
+   if (config->backlog <= 0)
+   {
+      /* Clients can connect in bursts much larger than max_connections, and
+       * the kernel drops connections when the accept queue is full, so use
+       * the same default as PostgreSQL with a floor */
+      config->backlog = MAX(config->max_connections * 2, 128);
    }
 
    if (config->health_check && pgagroal_time_convert(config->health_check_period, FORMAT_TIME_S) < HEALTH_CHECK_MIN_INTERVAL)
