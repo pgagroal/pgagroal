@@ -27,6 +27,8 @@
  *
  */
 #include <pgagroal.h>
+#include <art.h>
+#include <deque.h>
 #include <mctf.h>
 #include <prometheus_client.h>
 
@@ -77,7 +79,7 @@ mock_http_server_thread(void* arg)
 }
 
 static int
-run_mock_chunked_scrape(const char* response, int* out_res)
+run_mock_scrape(const char* response, int* out_res, struct prometheus_bridge** out_bridge)
 {
    int listen_fd = -1;
    struct sockaddr_in addr;
@@ -148,6 +150,11 @@ run_mock_chunked_scrape(const char* response, int* out_res)
    thread_started = true;
 
    *out_res = pgagroal_prometheus_client_get(0, bridge);
+   if (out_bridge != NULL && *out_res == 0)
+   {
+      *out_bridge = bridge;
+      bridge = NULL;
+   }
    rc = 0;
 
 cleanup:
@@ -163,6 +170,12 @@ cleanup:
    shmem = orig_shmem;
    free(cfg);
    return rc;
+}
+
+static int
+run_mock_chunked_scrape(const char* response, int* out_res)
+{
+   return run_mock_scrape(response, out_res, NULL);
 }
 
 MCTF_TEST(test_prometheus_client_chunked_valid_extension)
@@ -216,5 +229,59 @@ MCTF_TEST_NEGATIVE(test_prometheus_client_chunked_bounds)
    MCTF_ASSERT(res != 0, cleanup, "negative chunk length must fail");
 
 cleanup:
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_prometheus_client_subset_labels)
+{
+   int res = 0;
+   struct prometheus_bridge* bridge = NULL;
+   struct prometheus_metric* metric = NULL;
+   struct deque_iterator* iter = NULL;
+   const char* values[3] = {"10", "20", "30"};
+   uint32_t expected_attrs[3] = {3, 2, 1};
+   int idx = 0;
+   const char* body =
+      "# HELP test_metric A test metric\n"
+      "# TYPE test_metric gauge\n"
+      "test_metric{server=\"primary\",db=\"app\"} 10\n"
+      "test_metric{server=\"primary\"} 20\n"
+      "test_metric 30\n";
+   char response[512];
+
+   snprintf(response, sizeof(response),
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: text/plain; version=0.0.4\r\n"
+            "Content-Length: %zu\r\n"
+            "Connection: close\r\n\r\n%s",
+            strlen(body), body);
+
+   MCTF_ASSERT_INT_EQ(run_mock_scrape(response, &res, &bridge), 0, cleanup, "mock scrape setup failed");
+   MCTF_ASSERT_INT_EQ(res, 0, cleanup, "prometheus client scrape must succeed");
+   MCTF_ASSERT_PTR_NONNULL(bridge, cleanup, "bridge must not be NULL");
+
+   metric = (struct prometheus_metric*)pgagroal_art_search(bridge->metrics, (char*)"test_metric");
+   MCTF_ASSERT_PTR_NONNULL(metric, cleanup, "test_metric not found in bridge");
+   MCTF_ASSERT_INT_EQ((int)pgagroal_deque_size(metric->definitions), 3, cleanup, "expected 3 distinct label definitions");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_deque_iterator_create(metric->definitions, &iter), 0, cleanup, "iterator create failed");
+   while (pgagroal_deque_iterator_next(iter))
+   {
+      struct prometheus_attributes* attrs = (struct prometheus_attributes*)iter->value->data;
+      struct prometheus_value* val = NULL;
+
+      MCTF_ASSERT(idx < 3, cleanup, "unexpected extra definition");
+      MCTF_ASSERT_INT_EQ((int)pgagroal_deque_size(attrs->attributes), (int)expected_attrs[idx], cleanup, "unexpected attribute count");
+      MCTF_ASSERT_INT_EQ((int)pgagroal_deque_size(attrs->values), 1, cleanup, "expected 1 value per definition");
+
+      val = (struct prometheus_value*)pgagroal_deque_peek(attrs->values, NULL);
+      MCTF_ASSERT_PTR_NONNULL(val, cleanup, "missing value");
+      MCTF_ASSERT_INT_EQ(strcmp(val->value, values[idx]), 0, cleanup, "unexpected sample value");
+      idx++;
+   }
+
+cleanup:
+   pgagroal_deque_iterator_destroy(iter);
+   pgagroal_prometheus_client_destroy_bridge(bridge);
    MCTF_FINISH();
 }
