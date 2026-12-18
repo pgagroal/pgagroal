@@ -121,7 +121,7 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
       }
    }
 
-   for (int i = 0; i < counter; i++)
+   for (int i = 0; i + 1 < counter; i += 2)
    {
       if (pgagroal_strcmp(array[i], "user"))
       {
@@ -129,6 +129,7 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
          un = calloc(1, size);
          memcpy(un, array[i + 1], size);
 
+         free(*username);
          *username = un;
       }
       else if (pgagroal_strcmp(array[i], "database"))
@@ -137,6 +138,7 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
          db = calloc(1, size);
          memcpy(db, array[i + 1], size);
 
+         free(*database);
          *database = db;
       }
       else if (pgagroal_strcmp(array[i], "application_name"))
@@ -145,11 +147,12 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
          an = calloc(1, size);
          memcpy(an, array[i + 1], size);
 
+         free(*appname);
          *appname = an;
       }
    }
 
-   if (*database == NULL)
+   if (*database == NULL && *username != NULL)
    {
       *database = strdup(*username);
    }
