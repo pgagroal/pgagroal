@@ -59,9 +59,6 @@ static void transaction_stop(struct event_loop* loop, struct worker_io*);
 static void transaction_destroy(void*, size_t);
 static void transaction_periodic(void);
 
-static void start_mgt(struct event_loop* loop);
-static void shutdown_mgt(struct event_loop* loop);
-static void accept_cb(struct io_watcher* watcher);
 static void transaction_server_message(char kind, char* msg, int msglen, void* arg);
 
 static int slot;
@@ -71,12 +68,9 @@ static char appname[MAX_APPLICATION_NAME];
 static bool in_tx;
 static struct pgagroal_message_state client_message_state;
 static struct pgagroal_message_state server_message_state;
-static int unix_socket = -1;
 static int deallocate;
 static bool fatal;
-static int fds[MAX_NUMBER_OF_CONNECTIONS];
 static bool saw_x = false;
-static struct io_watcher io_mgt;
 static struct worker_io server_io;
 static bool io_watcher_active = false;
 static bool saw_rfq;
@@ -108,9 +102,8 @@ transaction_initialize(void* shmem __attribute__((unused)), void** pipeline_shme
 }
 
 static void
-transaction_start(struct event_loop* loop, struct worker_io* w)
+transaction_start(struct event_loop* loop __attribute__((unused)), struct worker_io* w)
 {
-   char p[MISC_LENGTH];
    bool is_new;
    struct main_configuration* config = NULL;
 
@@ -127,23 +120,6 @@ transaction_start(struct event_loop* loop, struct worker_io* w)
    memset(&server_message_state, 0, sizeof(server_message_state));
    deallocate = false;
 
-   memset(&p, 0, sizeof(p));
-   /* Use a per-worker socket, not MAIN_UDS: binding MAIN_UDS here would collide with the main management socket and reset pgagroal-cli once a client is attached */
-   pgagroal_snprintf(&p[0], sizeof(p), ".s.pgagroal.%d", (int)getpid());
-
-   if (pgagroal_bind_unix_socket(config->unix_socket_dir, &p[0], &unix_socket))
-   {
-      pgagroal_log_fatal("pgagroal: Could not bind to %s/%s.%d", config->unix_socket_dir, &p[0], config->common.port);
-      goto error;
-   }
-
-   for (int i = 0; i < config->max_connections; i++)
-   {
-      fds[i] = config->connections[i].fd;
-   }
-
-   start_mgt(loop);
-
    pgagroal_tracking_event_slot(TRACKER_TX_RETURN_CONNECTION_START, w->slot);
 
    is_new = config->connections[w->slot].new;
@@ -157,18 +133,10 @@ transaction_start(struct event_loop* loop, struct worker_io* w)
       /* Sleep for 5ms */
       SLEEP(5000000L)
    }
-
-   return;
-
-error:
-
-   exit_code = WORKER_FAILURE;
-   pgagroal_event_loop_break();
-   return;
 }
 
 static void
-transaction_stop(struct event_loop* loop, struct worker_io* w)
+transaction_stop(struct event_loop* loop __attribute__((unused)), struct worker_io* w)
 {
    if (slot != -1)
    {
@@ -202,7 +170,12 @@ transaction_stop(struct event_loop* loop, struct worker_io* w)
       slot = -1;
    }
 
-   shutdown_mgt(loop);
+   if (server_io.io.msg)
+   {
+      free(server_io.io.msg->data);
+      free(server_io.io.msg);
+      server_io.io.msg = NULL;
+   }
 }
 
 static void
@@ -573,98 +546,4 @@ return_error:
 
    pgagroal_event_loop_break();
    return;
-}
-
-static void
-start_mgt(struct event_loop* loop __attribute__((unused)))
-{
-   memset(&io_mgt, 0, sizeof(struct io_watcher));
-   pgagroal_event_accept_init(&io_mgt, unix_socket, accept_cb);
-   pgagroal_io_start(&io_mgt);
-}
-
-static void
-shutdown_mgt(struct event_loop* loop __attribute__((unused)))
-{
-   char p[MISC_LENGTH];
-   struct main_configuration* config = NULL;
-
-   config = (struct main_configuration*)shmem;
-
-   memset(&p, 0, sizeof(p));
-   /* Must match the per-worker socket bound in transaction_start, not MAIN_UDS, so cleanup removes the right socket */
-   pgagroal_snprintf(&p[0], sizeof(p), ".s.pgagroal.%d", (int)getpid());
-
-   pgagroal_io_stop(&io_mgt);
-   pgagroal_disconnect(unix_socket);
-   errno = 0;
-   pgagroal_remove_unix_socket(config->unix_socket_dir, &p[0]);
-   errno = 0;
-
-   if (server_io.io.msg)
-   {
-      free(server_io.io.msg->data);
-      free(server_io.io.msg);
-      server_io.io.msg = NULL;
-   }
-}
-
-static void
-accept_cb(struct io_watcher* watcher)
-{
-   int client_fd = -1;
-   int id = -1;
-   int32_t slot = -1;
-   int fd = -1;
-   struct main_configuration* config = NULL;
-
-   config = (struct main_configuration*)shmem;
-
-   client_fd = watcher->fds.main.client_fd;
-   if (client_fd == -1)
-   {
-      pgagroal_log_debug("accept: %s (%d)", strerror(errno), client_fd);
-      errno = 0;
-      return;
-   }
-
-   /* Process management request */
-   if (pgagroal_connection_id_read(client_fd, &id))
-   {
-      pgagroal_log_error("pgagroal: Management client: ID: %d", id);
-      goto done;
-   }
-
-   if (id == CONNECTION_CLIENT_FD)
-   {
-      if (pgagroal_connection_transfer_read(client_fd, &slot, &fd))
-      {
-         pgagroal_log_error("pgagroal: Management client_fd: ID: %d Slot %d FD %d", id, slot, fd);
-         goto done;
-      }
-
-      fds[slot] = fd;
-   }
-   else if (id == CONNECTION_REMOVE_FD)
-   {
-      if (pgagroal_connection_transfer_read(client_fd, &slot, &fd))
-      {
-         pgagroal_log_error("pgagroal: Management remove_fd: ID: %d Slot %d FD %d", id, slot, fd);
-         goto done;
-      }
-
-      if (fds[slot] == fd && !config->connections[slot].new && config->connections[slot].fd > 0)
-      {
-         pgagroal_disconnect(fd);
-         fds[slot] = 0;
-      }
-   }
-   else
-   {
-      pgagroal_log_debug("pgagroal: Unsupported management id: %d", id);
-   }
-
-done:
-
-   pgagroal_disconnect(client_fd);
 }

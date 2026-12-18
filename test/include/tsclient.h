@@ -157,6 +157,19 @@ pgagroal_tsclient_execute_cli(char* args);
 int
 pgagroal_tsclient_cli_during_hold(char* user, char* database, char* cli_args, int hold_seconds);
 
+/**
+ * Run a query, a pgagroal-cli management command and a second query, where both
+ * queries use the same client connection. Regression harness for issue #1205:
+ * in pipeline = transaction a connected client got no answer after a flush.
+ * Fails if a query did not answer in time or the CLI did not succeed.
+ * @param user name of the user
+ * @param database name of the database
+ * @param cli_args the pgagroal-cli arguments to run between the queries (e.g. "flush all")
+ * @return 0 if both queries and the CLI succeeded, otherwise 1
+ */
+int
+pgagroal_tsclient_cli_between_queries(char* user, char* database, char* cli_args);
+
 #ifdef __cplusplus
 }
 #endif

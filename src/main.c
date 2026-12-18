@@ -2441,34 +2441,6 @@ accept_transfer_cb(struct io_watcher* watcher)
       atomic_store(&config->connections[slot].generation, ++pgagroal_fd_generation);
       known_generations[slot] = pgagroal_fd_generation;
 
-      if (config->pipeline == PIPELINE_TRANSACTION)
-      {
-         struct client* c = clients;
-         while (c != NULL)
-         {
-            int c_fd = -1;
-
-            if (pgagroal_connection_get_pid(c->pid, &c_fd))
-            {
-               goto error;
-            }
-
-            if (pgagroal_connection_id_write(c_fd, CONNECTION_CLIENT_FD))
-            {
-               goto error;
-            }
-
-            if (pgagroal_connection_transfer_write(c_fd, slot))
-            {
-               goto error;
-            }
-
-            pgagroal_disconnect(c_fd);
-
-            c = c->next;
-         }
-      }
-
       pgagroal_log_debug("pgagroal: Transfer connection: Slot %d FD %d", slot, fd);
    }
    else if (id == CONNECTION_RETURN)
@@ -2511,34 +2483,6 @@ accept_transfer_cb(struct io_watcher* watcher)
          pgagroal_disconnect(fd);
          pgagroal_known_fds[slot] = 0;
          known_generations[slot] = 0;
-      }
-
-      if (fd != -1 && config->pipeline == PIPELINE_TRANSACTION)
-      {
-         struct client* c = clients;
-         while (c != NULL)
-         {
-            int c_fd = -1;
-
-            if (pgagroal_connection_get_pid(c->pid, &c_fd))
-            {
-               goto error;
-            }
-
-            if (pgagroal_connection_id_write(c_fd, CONNECTION_REMOVE_FD))
-            {
-               goto error;
-            }
-
-            if (pgagroal_connection_transfer_write(c_fd, slot))
-            {
-               goto error;
-            }
-
-            pgagroal_disconnect(c_fd);
-
-            c = c->next;
-         }
       }
 
       pgagroal_log_debug("pgagroal: Transfer kill connection: Slot %d Generation %lld FD %d", slot, generation, fd);
