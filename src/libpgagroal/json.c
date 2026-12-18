@@ -371,6 +371,7 @@ parse_string(char* str, uint64_t* index, struct json** obj)
    char ch = str[idx];
    char* key = NULL;
    uint64_t len = strlen(str);
+   bool closed = false;
 
    if (ch == '{')
    {
@@ -406,6 +407,7 @@ parse_string(char* str, uint64_t* index, struct json** obj)
          else if (str[idx] == '}')
          {
             idx++;
+            closed = true;
             break;
          }
          else if (!(str[idx] == '"' && o->type == JSONUnknown))
@@ -488,6 +490,7 @@ parse_string(char* str, uint64_t* index, struct json** obj)
          else if (str[idx] == ']')
          {
             idx++;
+            closed = true;
             break;
          }
          else if (!(value_start(str[idx]) && o->type == JSONUnknown))
@@ -509,6 +512,11 @@ parse_string(char* str, uint64_t* index, struct json** obj)
             goto error;
          }
       }
+   }
+
+   if (!closed)
+   {
+      goto error;
    }
 
    *index = idx;
