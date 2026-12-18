@@ -48,8 +48,8 @@ enum art_node_type {
 /**
  * This struct is included as part
  * of all the various node sizes.
- * All node types should be aligned
- * because we need the last bit to be 0 as a flag bit for leaf.
+ * All node types have natural alignment (>= 4 bytes),
+ * so the last bit is 0 and can be used as a flag bit for leaf.
  * So that leaf can be treated as a node as well and stored in the children field,
  * and only converted back when necessary
  */
@@ -59,7 +59,7 @@ struct art_node
    enum art_node_type type;              /**< The node type */
    uint8_t num_children;                 /**< The number of children */
    unsigned char prefix[MAX_PREFIX_LEN]; /**< The (potentially partial) prefix, only record up to MAX_PREFIX_LEN characters */
-} __attribute__((aligned(64)));
+};
 
 /**
  * The ART leaf with key buffer of arbitrary size
@@ -69,7 +69,7 @@ struct art_leaf
    struct value* value;
    uint32_t key_len;
    unsigned char key[];
-} __attribute__((aligned(64)));
+};
 
 /**
  * The ART node with only 4 children,
@@ -82,7 +82,7 @@ struct art_node4
    struct art_node node;
    unsigned char keys[4];
    struct art_node* children[4];
-} __attribute__((aligned(64)));
+};
 
 /**
  * Similar structure as node4, but with 16 children.
@@ -93,7 +93,7 @@ struct art_node16
    struct art_node node;
    unsigned char keys[16];
    struct art_node* children[16];
-} __attribute__((aligned(64)));
+};
 
 /**
  * A full key array that can be indexed by the key character directly,
@@ -106,7 +106,7 @@ struct art_node48
    struct art_node node;
    unsigned char keys[256];
    struct art_node* children[48];
-} __attribute__((aligned(64)));
+};
 
 /**
  * A direct array of children using key character as index
@@ -115,7 +115,7 @@ struct art_node256
 {
    struct art_node node;
    struct art_node* children[256];
-} __attribute__((aligned(64)));
+};
 
 struct to_string_param
 {
