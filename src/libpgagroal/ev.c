@@ -1096,9 +1096,10 @@ ev_io_uring_loop(void)
       }
       if (*loop->ring_rcv.sq.kflags & IORING_SQ_CQ_OVERFLOW)
       {
-         pgagroal_log_fatal("io_uring overflow");
-         pgagroal_event_loop_break();
-         return PGAGROAL_EVENT_RC_FATAL;
+         /* More completions arrived than the completion queue holds. The
+          * kernel keeps the extra ones and the next wait moves them into
+          * the queue, so nothing is lost and the loop can go on */
+         pgagroal_log_debug("io_uring: completion queue overflow, flushed on the next wait");
       }
 
       events = 0;
