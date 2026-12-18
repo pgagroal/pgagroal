@@ -620,3 +620,47 @@ cleanup:
    free(resolved);
    MCTF_FINISH();
 }
+
+MCTF_TEST(test_compression_string_zstd_roundtrip)
+{
+   char* text = "hello world";
+   unsigned char* compressed = NULL;
+   size_t compressed_size = 0;
+   char* result = NULL;
+
+   /* calling compression func. */
+   MCTF_ASSERT(pgagroal_zstdc_string(text, &compressed, &compressed_size) == 0, cleanup, "compression failed");
+
+   /* calling decompression func. */
+   MCTF_ASSERT(pgagroal_zstdd_string(compressed, compressed_size, &result) == 0, cleanup, "decompression failed");
+
+   /* checks the result for text */
+   MCTF_ASSERT_STR_EQ(result, text, cleanup, "result does not match");
+
+cleanup:
+   free(compressed);
+   free(result);
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_compression_string_gzip_roundtrip)
+{
+   char* text = "hello world";
+   unsigned char* compressed = NULL;
+   size_t compressed_size = 0;
+   char* result = NULL;
+
+   /* calling compression func. */
+   MCTF_ASSERT(pgagroal_gzip_string(text, &compressed, &compressed_size) == 0, cleanup, "compression failed");
+
+   /* calling decompression func. */
+   MCTF_ASSERT(pgagroal_gunzip_string(compressed, compressed_size, &result) == 0, cleanup, "decompression failed");
+
+   /* checks the result for text */
+   MCTF_ASSERT_STR_EQ(result, text, cleanup, "result does not match");
+
+cleanup:
+   free(compressed);
+   free(result);
+   MCTF_FINISH();
+}
