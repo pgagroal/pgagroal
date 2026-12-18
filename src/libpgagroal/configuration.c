@@ -279,6 +279,7 @@ pgagroal_read_configuration(void* shm, char* filename, bool emit_warnings)
    }
 
    memset(&section, 0, LINE_LENGTH);
+   memset(&srv, 0, sizeof(struct server));
    memset(&sections, 0, sizeof(struct config_section) * NUMBER_OF_SERVERS + 1);
    config = (struct main_configuration*)shm;
 
@@ -394,7 +395,7 @@ pgagroal_read_configuration(void* shm, char* filename, bool emit_warnings)
       }
    }
 
-   if (strlen(srv.name) > 0)
+   if (idx_server > 0 && strlen(srv.name) > 0)
    {
       memcpy(&(config->servers[idx_server - 1]), &srv, sizeof(struct server));
    }
@@ -4138,7 +4139,6 @@ copy_server(struct server* dst, struct server* src)
    memcpy(&dst->tls_key_file[0], &src->tls_key_file[0], MAX_PATH);
    memcpy(&dst->tls_ca_file[0], &src->tls_ca_file[0], MAX_PATH);
    memcpy(&dst->tls_crl_file[0], &src->tls_crl_file[0], MAX_PATH);
-   memcpy(&dst->system_identifier[0], &src->system_identifier[0], 64);
    dst->valid = src->valid;
 
    atomic_init(&dst->state, state);
