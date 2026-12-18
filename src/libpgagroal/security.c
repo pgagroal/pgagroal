@@ -340,6 +340,14 @@ pgagroal_authenticate(int client_fd, char* address, int* slot, SSL** client_ssl,
       pgagroal_log_trace("authenticate: username/database (%d)", client_fd);
       pgagroal_extract_username_database(request_msg, &username, &database, &appname);
 
+      if (username == NULL || strlen(username) == 0)
+      {
+         pgagroal_log_debug("authenticate: missing username (%d)", client_fd);
+         pgagroal_write_connection_refused(c_ssl, client_fd);
+         pgagroal_write_empty(c_ssl, client_fd);
+         goto bad_password;
+      }
+
       /* TLS scenario */
       if (is_tls_user(username, database) && c_ssl == NULL)
       {
@@ -771,6 +779,14 @@ pgagroal_remote_management_auth(int client_fd, char* address, SSL** client_ssl)
       /* Extract parameters: username / database */
       pgagroal_log_trace("remote_management_auth: username/database (%d)", client_fd);
       pgagroal_extract_username_database(request_msg, &username, &database, &appname);
+
+      if (username == NULL || strlen(username) == 0)
+      {
+         pgagroal_log_debug("remote_management_auth: missing username (%d)", client_fd);
+         pgagroal_write_connection_refused(c_ssl, client_fd);
+         pgagroal_write_empty(c_ssl, client_fd);
+         goto bad_password;
+      }
 
       /* Must be admin database */
       if (!pgagroal_strcmp("admin", database))
