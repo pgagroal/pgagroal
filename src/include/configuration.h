@@ -68,6 +68,8 @@ extern "C" {
 #define PGAGROAL_CONFIGURATION_STATUS_KO                              -3
 #define PGAGROAL_CONFIGURATION_STATUS_CANNOT_DECRYPT                  -4
 
+#define PGAGROAL_CONFIGURATION_VALUE_TOO_LONG                         2
+
 #define CONFIGURATION_ARGUMENT_MAIN_CONF_PATH                         "main_configuration_path"
 #define CONFIGURATION_ARGUMENT_LIMIT_CONF_PATH                        "limit_configuration_path"
 #define CONFIGURATION_ARGUMENT_HBA_CONF_PATH                          "hba_configuration_path"
@@ -239,7 +241,7 @@ pgagroal_vault_init_configuration(void* shmem);
  *         - PGAGROAL_CONFIGURATION_STATUS_FILE_TOO_BIG  if the file contains too many sections
  *         - a positive value to indicate how many errors (with regard to sections) have been found
  *         - PGAGROAL_CONFIGURATION_STATUS_KO if the file has generic errors, most notably it lacks
- *           a [pgagroal] section
+ *           a [pgagroal] section, or a value that is too long for its setting
  */
 int
 pgagroal_read_configuration(void* shmem, char* filename, bool emit_warnings);
@@ -519,7 +521,8 @@ pgagroal_write_config_value(char* buffer, char* config_key, size_t buffer_size);
  * @param section the section of the file, main or server
  * @param key the parameter name of the configuration
  * @param value the value of the configuration
- * @return 0 on success
+ * @return 0 on success, 1 if the key is unknown or the value is invalid,
+ *         PGAGROAL_CONFIGURATION_VALUE_TOO_LONG if the value does not fit in the setting
  *
  * Examples of usage:
  *   pgagroal_apply_main_configuration( config, NULL, PGAGROAL_MAIN_INI_SECTION, "log_level", "info" );
@@ -542,7 +545,8 @@ pgagroal_apply_main_configuration(struct main_configuration* config,
  * @param section the section of the file, main or server
  * @param key the parameter name of the configuration
  * @param value the value of the configuration
- * @return 0 on success
+ * @return 0 on success, 1 if the key is unknown or the value is invalid,
+ *         PGAGROAL_CONFIGURATION_VALUE_TOO_LONG if the value does not fit in the setting
  *
  * Examples of usage:
  *   pgagroal_apply_vault_configuration( config, NULL, PGAGROAL_VAULT_INI_SECTION, "log_level", "info" );
