@@ -1726,6 +1726,35 @@ art_to_compact_json_string_cb(void* param, const char* key, struct value* value)
    return 0;
 }
 
+static bool
+is_nonempty_json_value(struct value* value)
+{
+   struct json* j = NULL;
+
+   if (value == NULL || value->type != ValueJSON || value->data == 0)
+   {
+      return false;
+   }
+
+   j = (struct json*)value->data;
+   if (j->elements == NULL)
+   {
+      return false;
+   }
+
+   if (j->type == JSONItem)
+   {
+      return ((struct art*)j->elements)->size > 0;
+   }
+
+   if (j->type == JSONArray)
+   {
+      return !pgagroal_deque_empty((struct deque*)j->elements);
+   }
+
+   return false;
+}
+
 static int
 art_to_text_string_cb(void* param, const char* key, struct value* value)
 {
@@ -1736,7 +1765,7 @@ art_to_text_string_cb(void* param, const char* key, struct value* value)
    bool has_next = p->cnt < p->t->size;
    tag = pgagroal_append(tag, (char*)key);
    tag = pgagroal_append(tag, ":");
-   if (value->type == ValueJSON && ((struct json*)value->data)->type != JSONUnknown)
+   if (is_nonempty_json_value(value))
    {
       tag = pgagroal_append(tag, "\n");
    }
@@ -1748,7 +1777,7 @@ art_to_text_string_cb(void* param, const char* key, struct value* value)
    {
       if (p->cnt == 1)
       {
-         if (value->type != ValueJSON || ((struct json*)value->data)->type == JSONUnknown)
+         if (!is_nonempty_json_value(value))
          {
             str = pgagroal_value_to_string(value, FORMAT_TEXT, tag, 0);
          }
