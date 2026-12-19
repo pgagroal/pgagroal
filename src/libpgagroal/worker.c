@@ -319,6 +319,11 @@ pgagroal_worker(int client_fd, char* address, char** argv)
       server_io.io.msg = NULL;
    }
 
+   if (config->pipeline == PIPELINE_TRANSACTION)
+   {
+      pgagroal_tx_cancel_free_current();
+   }
+
    pgagroal_memory_destroy();
    pgagroal_stop_logging();
 
