@@ -1546,9 +1546,14 @@ pgagroal_pool_status(void)
 
    pgagroal_log_debug("pgagroal_pool_status: %d/%d", atomic_load(&config->active_connections), config->max_connections);
 
-   for (int i = 0; i < config->max_connections; i++)
+   /* connection_details() only logs at debug level, but formats two
+    * timestamps per slot, which is slow in a new process on macOS */
+   if (pgagroal_log_is_enabled(PGAGROAL_LOGGING_LEVEL_DEBUG1))
    {
-      connection_details(i);
+      for (int i = 0; i < config->max_connections; i++)
+      {
+         connection_details(i);
+      }
    }
 
 #ifdef DEBUG
