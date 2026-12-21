@@ -70,10 +70,11 @@ pgagroal_queries_wal_receiver_status(void);
  * @param expected_cols The exact number of columns expected in the result
  * @param values Array of pointers to output buffers
  * @param value_sizes Array containing the maximum size for each output buffer
+ * @param timeout The read timeout in seconds
  * @return 0 upon success, otherwise 1
  */
 int
-pgagroal_read_query_multiple_columns_text(int fd, int expected_cols, char** values, size_t* value_sizes);
+pgagroal_read_query_multiple_columns_text(int fd, int expected_cols, char** values, size_t* value_sizes, int timeout);
 
 /**
  * Read PostgreSQL wire-protocol messages from fd until ReadyForQuery, and fill
@@ -82,10 +83,11 @@ pgagroal_read_query_multiple_columns_text(int fd, int expected_cols, char** valu
  * @param fd Open server connection after a query was sent
  * @param value Output buffer (NUL-terminated on success)
  * @param value_size Size of @a value including space for NUL
+ * @param timeout The read timeout in seconds
  * @return 0 if a value was read (possibly empty), 1 on error or no DataRow
  */
 int
-pgagroal_read_query_first_column_text(int fd, char* value, size_t value_size);
+pgagroal_read_query_first_column_text(int fd, char* value, size_t value_size, int timeout);
 
 #ifdef __cplusplus
 }

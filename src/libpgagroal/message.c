@@ -1654,7 +1654,13 @@ read_message(int socket, bool block, int timeout, struct message** msg)
       }
       else
       {
-         if ((errno == EAGAIN || errno == EWOULDBLOCK) && block)
+         if ((errno == EAGAIN || errno == EWOULDBLOCK) && block && timeout > 0)
+         {
+            /* SO_RCVTIMEO expired */
+            pgagroal_log_debug("read timeout: fd=%d after %d seconds", socket, timeout);
+            errno = 0;
+         }
+         else if ((errno == EAGAIN || errno == EWOULDBLOCK) && block)
          {
             keep_read = true;
             errno = 0;
