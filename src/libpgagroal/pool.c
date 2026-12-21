@@ -68,15 +68,35 @@ static void check_graceful_shutdown_trigger(void);
 static bool increase_connections(int best_rule);
 static bool fetch_descriptor(int slot);
 static bool holds_descriptor(int slot);
+static unsigned long get_wait_time_ms(struct timespec start_time);
 
 int pgagroal_known_fds[MAX_NUMBER_OF_CONNECTIONS];
 long long pgagroal_fd_generation = 0;
 /* Generation of the descriptor this process fetched from main for each slot */
 static long long fetched_generations[MAX_NUMBER_OF_CONNECTIONS];
 int pgagroal_fd_base = -1;
+static unsigned long
+get_wait_time_ms(struct timespec start_time)
+{
+   struct timespec end_time;
+   long long elapsed_ns;
 
+   if (clock_gettime(CLOCK_MONOTONIC, &end_time) != 0)
+   {
+      return 0;
+   }
+
+   elapsed_ns = ((long long)end_time.tv_sec - (long long)start_time.tv_sec) * 1000000000LL + ((long long)end_time.tv_nsec - (long long)start_time.tv_nsec);
+
+   if (elapsed_ns <= 0)
+   {
+      return 0;
+   }
+
+   return (unsigned long)(elapsed_ns / 1000000LL);
+}
 int
-pgagroal_get_connection(char* username, char* database, bool reuse, bool transaction_mode, int* slot, SSL** ssl)
+pgagroal_get_connection(char* username, char* database, bool reuse, bool transaction_mode, bool track_wait_time, int* slot, SSL** ssl)
 {
    bool do_init;
    bool has_lock;
@@ -86,6 +106,8 @@ pgagroal_get_connection(char* username, char* database, bool reuse, bool transac
    int server;
    int fd;
    time_t start_time;
+   struct timespec wait_start_time;
+   bool wait_time_start_valid;
    int best_rule;
    int retries;
    long retry_delay;
@@ -104,6 +126,7 @@ pgagroal_get_connection(char* username, char* database, bool reuse, bool transac
    retries = 0;
    retry_delay = 0; /* seeds the back-off at 1ms on the first blocking retry; persists across goto start */
    start_time = time(NULL);
+   wait_time_start_valid = clock_gettime(CLOCK_MONOTONIC, &wait_start_time) == 0;
    pgagroal_prometheus_connection_awaiting(best_rule);
 
 start:
@@ -372,9 +395,12 @@ start:
 
       config->connections[*slot].timestamp = time(NULL);
 
-      if (config->common.metrics > 0)
+      if (config->common.metrics > 0 && track_wait_time && wait_time_start_valid)
       {
-         atomic_store(&prometheus->client_wait_time, difftime(time(NULL), start_time));
+         unsigned long wait_time = get_wait_time_ms(wait_start_time);
+         atomic_store(&prometheus->client_wait_time, wait_time);
+         pgagroal_prometheus_client_total_wait_time_add(wait_time);
+         pgagroal_prometheus_client_max_wait_time_set(wait_time);
       }
       pgagroal_prometheus_connection_success();
       pgagroal_tracking_event_slot(TRACKER_GET_CONNECTION_SUCCESS, *slot);
@@ -449,9 +475,12 @@ retry2:
 
 timeout:
    *slot = -1;
-   if (config->common.metrics > 0)
+   if (config->common.metrics > 0 && track_wait_time && wait_time_start_valid)
    {
-      atomic_store(&prometheus->client_wait_time, difftime(time(NULL), start_time));
+      unsigned long wait_time = get_wait_time_ms(wait_start_time);
+      atomic_store(&prometheus->client_wait_time, wait_time);
+      pgagroal_prometheus_client_total_wait_time_add(wait_time);
+      pgagroal_prometheus_client_max_wait_time_set(wait_time);
    }
    pgagroal_prometheus_connection_timeout();
    pgagroal_tracking_event_basic(TRACKER_GET_CONNECTION_TIMEOUT, username, database);
@@ -465,9 +494,12 @@ error:
       atomic_fetch_sub(&config->limits[best_rule].active_connections, 1);
    }
    atomic_fetch_sub(&config->active_connections, 1);
-   if (config->common.metrics > 0)
+   if (config->common.metrics > 0 && track_wait_time && wait_time_start_valid)
    {
-      atomic_store(&prometheus->client_wait_time, difftime(time(NULL), start_time));
+      unsigned long wait_time = get_wait_time_ms(wait_start_time);
+      atomic_store(&prometheus->client_wait_time, wait_time);
+      pgagroal_prometheus_client_total_wait_time_add(wait_time);
+      pgagroal_prometheus_client_max_wait_time_set(wait_time);
    }
    pgagroal_prometheus_connection_error();
    pgagroal_prometheus_connection_unawaiting(best_rule);

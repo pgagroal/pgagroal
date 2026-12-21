@@ -388,7 +388,7 @@ pgagroal_authenticate(int client_fd, char* address, int* slot, SSL** client_ssl,
 
       /* Get connection */
       pgagroal_tracking_event_basic(TRACKER_AUTHENTICATE, username, database);
-      ret = pgagroal_get_connection(username, database, true, false, slot, server_ssl);
+      ret = pgagroal_get_connection(username, database, true, false, true, slot, server_ssl);
       if (ret != 0)
       {
          if (ret == 1)
@@ -576,7 +576,7 @@ pgagroal_prefill_auth(char* username, char* password, char* database, int* slot,
 
    /* Get connection */
    pgagroal_tracking_event_basic(TRACKER_PREFILL, username, database);
-   ret = pgagroal_get_connection(username, database, false, false, slot, server_ssl);
+   ret = pgagroal_get_connection(username, database, false, false, false, slot, server_ssl);
    if (ret != 0)
    {
       goto error;

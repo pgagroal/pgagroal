@@ -73,12 +73,13 @@ extern int pgagroal_fd_base;
  * @param database The database
  * @param reuse Should a slot be reused
  * @param transaction_mode Obtain a connection in transaction mode
+ * @param track_wait_time Whether to include this connection request in client wait time metrics
  * @param slot The resulting slot
  * @param ssl The resulting SSL (can be NULL)
  * @return 0 upon success, 1 if pool is full, otherwise 2
  */
 int
-pgagroal_get_connection(char* username, char* database, bool reuse, bool transaction_mode, int* slot, SSL** ssl);
+pgagroal_get_connection(char* username, char* database, bool reuse, bool transaction_mode, bool track_wait_time, int* slot, SSL** ssl);
 
 /**
  * Compute the next back-off delay for the blocking acquisition retry path.

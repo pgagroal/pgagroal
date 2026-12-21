@@ -625,12 +625,13 @@ struct main_prometheus
    atomic_ulong auth_user_bad_password; /**< The number of AUTH_BAD_PASSWORD calls */
    atomic_ulong auth_user_error;        /**< The number of AUTH_ERROR calls */
 
-   atomic_ulong client_wait;      /**< The number of waiting clients */
-   atomic_ulong client_active;    /**< The number of active clients */
-   atomic_ulong client_wait_time; /**< The time the client waits */
-
-   atomic_ullong query_count; /**< The number of queries */
-   atomic_ullong tx_count;    /**< The number of transactions */
+   atomic_ulong client_wait;             /**< The number of waiting clients */
+   atomic_ulong client_active;           /**< The number of active clients */
+   atomic_ulong client_wait_time;        /**< The time the client waits */
+   atomic_ulong client_max_wait_time;    /**< The maximum client wait time */
+   atomic_ullong client_total_wait_time; /**< The total client wait time */
+   atomic_ullong query_count;            /**< The number of queries */
+   atomic_ullong tx_count;               /**< The number of transactions */
 
    atomic_ullong network_sent;     /**< The bytes sent by clients */
    atomic_ullong network_received; /**< The bytes received from servers */
