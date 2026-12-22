@@ -915,7 +915,7 @@ read_users_path:
          exit(0); // Parent process exits
       }
 
-      umask(0);
+      umask(S_IWGRP | S_IRWXO);
       sid = setsid();
       if (sid < 0)
       {

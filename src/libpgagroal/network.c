@@ -161,6 +161,7 @@ int
 pgagroal_bind_unix_socket(const char* directory, const char* file, int* fd)
 {
    int status;
+   mode_t mode;
    char buf[107];
    struct stat st = {0};
    struct sockaddr_un addr;
@@ -228,10 +229,24 @@ pgagroal_bind_unix_socket(const char* directory, const char* file, int* fd)
       goto error;
    }
 
+   /* Restrict management/transfer/worker sockets to owner-only; keep .s.PGSQL open for local clients */
+   mode = (strcmp(file, PG_UDS) == 0)
+             ? (S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH)
+             : (S_IRUSR | S_IWUSR);
+
+   if (chmod(&buf[0], mode) == -1)
+   {
+      pgagroal_log_error("pgagroal_bind_unix_socket: chmod: %s/%s.%d %s", directory, file, config->common.port, strerror(errno));
+      errno = 0;
+      unlink(&buf[0]);
+      goto error;
+   }
+
    if (listen(*fd, config->backlog) == -1)
    {
       pgagroal_log_error("pgagroal_bind_unix_socket: listen: %s/%s.%d %s", directory, file, config->common.port, strerror(errno));
       errno = 0;
+      unlink(&buf[0]);
       goto error;
    }
 

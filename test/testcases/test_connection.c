@@ -32,6 +32,9 @@
 #include <network.h>
 
 #include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // simple
@@ -92,6 +95,92 @@ cleanup:
    if (fd >= 0)
    {
       close(fd);
+   }
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_bind_unix_socket_permissions)
+{
+   char dir_tmpl[] = "/tmp/pgagroal_sock_XXXXXX";
+   char* dir = NULL;
+   char path[256];
+   char worker_uds[64];
+   int main_fd = -1;
+   int transfer_fd = -1;
+   int worker_fd = -1;
+   int pgsql_fd = -1;
+   struct stat st;
+   struct main_configuration* config = (struct main_configuration*)shmem;
+   mode_t old_umask = umask(0);
+
+   MCTF_ASSERT_PTR_NONNULL(config, cleanup, "shmem config must not be NULL");
+
+   dir = mkdtemp(dir_tmpl);
+   MCTF_ASSERT_PTR_NONNULL(dir, cleanup, "mkdtemp failed");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_bind_unix_socket(dir, MAIN_UDS, &main_fd), 0, cleanup,
+                      "bind MAIN_UDS failed");
+   snprintf(path, sizeof(path), "%s/%s.%d", dir, MAIN_UDS, config->common.port);
+   MCTF_ASSERT_INT_EQ(stat(path, &st), 0, cleanup, "stat MAIN_UDS failed");
+   MCTF_ASSERT_INT_EQ((int)(st.st_mode & 0777), 0600, cleanup, "MAIN_UDS must have mode 0600");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_bind_unix_socket(dir, TRANSFER_UDS, &transfer_fd), 0, cleanup,
+                      "bind TRANSFER_UDS failed");
+   snprintf(path, sizeof(path), "%s/%s.%d", dir, TRANSFER_UDS, config->common.port);
+   MCTF_ASSERT_INT_EQ(stat(path, &st), 0, cleanup, "stat TRANSFER_UDS failed");
+   MCTF_ASSERT_INT_EQ((int)(st.st_mode & 0777), 0600, cleanup, "TRANSFER_UDS must have mode 0600");
+
+   snprintf(worker_uds, sizeof(worker_uds), ".s.pgagroal.%d", (int)getpid());
+   MCTF_ASSERT_INT_EQ(pgagroal_bind_unix_socket(dir, worker_uds, &worker_fd), 0, cleanup,
+                      "bind worker UDS failed");
+   snprintf(path, sizeof(path), "%s/%s.%d", dir, worker_uds, config->common.port);
+   MCTF_ASSERT_INT_EQ(stat(path, &st), 0, cleanup, "stat worker UDS failed");
+   MCTF_ASSERT_INT_EQ((int)(st.st_mode & 0777), 0600, cleanup, "worker UDS must have mode 0600");
+
+   umask(S_IWGRP | S_IRWXO);
+   MCTF_ASSERT_INT_EQ(pgagroal_bind_unix_socket(dir, PG_UDS, &pgsql_fd), 0, cleanup,
+                      "bind PG_UDS failed");
+   snprintf(path, sizeof(path), "%s/%s.%d", dir, PG_UDS, config->common.port);
+   MCTF_ASSERT_INT_EQ(stat(path, &st), 0, cleanup, "stat PG_UDS failed");
+   MCTF_ASSERT_INT_EQ((int)(st.st_mode & 0777), 0666, cleanup, "PG_UDS must remain open (0666)");
+
+cleanup:
+   umask(old_umask);
+   if (main_fd >= 0)
+   {
+      close(main_fd);
+      if (dir != NULL)
+      {
+         pgagroal_remove_unix_socket(dir, MAIN_UDS);
+      }
+   }
+   if (transfer_fd >= 0)
+   {
+      close(transfer_fd);
+      if (dir != NULL)
+      {
+         pgagroal_remove_unix_socket(dir, TRANSFER_UDS);
+      }
+   }
+   if (worker_fd >= 0)
+   {
+      close(worker_fd);
+      if (dir != NULL)
+      {
+         pgagroal_remove_unix_socket(dir, worker_uds);
+      }
+   }
+   if (pgsql_fd >= 0)
+   {
+      close(pgsql_fd);
+      if (dir != NULL)
+      {
+         pgagroal_remove_unix_socket(dir, PG_UDS);
+      }
+   }
+   if (dir != NULL)
+   {
+      rmdir(dir);
    }
    MCTF_FINISH();
 }
