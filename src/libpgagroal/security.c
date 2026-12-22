@@ -197,11 +197,7 @@ pgagroal_authenticate(int client_fd, char* address, int* slot, SSL** client_ssl,
 
       if (config->servers[server].host[0] == '/')
       {
-         char pgsql[MISC_LENGTH];
-
-         memset(&pgsql, 0, sizeof(pgsql));
-         pgagroal_snprintf(&pgsql[0], sizeof(pgsql), ".s.PGSQL.%d", config->servers[server].port);
-         ret = pgagroal_connect_unix_socket(config->servers[server].host, &pgsql[0], &server_fd);
+         ret = pgagroal_connect_server_unix_socket(config->servers[server].host, config->servers[server].port, &server_fd);
       }
       else
       {
@@ -4929,11 +4925,7 @@ retry:
    {
       if (config->servers[server].host[0] == '/')
       {
-         char pgsql[MISC_LENGTH];
-
-         memset(&pgsql, 0, sizeof(pgsql));
-         pgagroal_snprintf(&pgsql[0], sizeof(pgsql), ".s.PGSQL.%d", config->servers[server].port);
-         ret = pgagroal_connect_unix_socket(config->servers[server].host, &pgsql[0], server_fd);
+         ret = pgagroal_connect_server_unix_socket(config->servers[server].host, config->servers[server].port, server_fd);
       }
       else
       {

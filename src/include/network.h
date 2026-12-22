@@ -82,7 +82,8 @@ int
 pgagroal_connect(const char* hostname, int port, int* fd, bool keep_alive, bool no_delay);
 
 /**
- * Connect to a Unix Domain Socket
+ * Connect to one of pgagroal's own Unix Domain Sockets;
+ * the pgagroal port is appended to the file
  * @param directory The directory
  * @param file The file
  * @param fd The resulting descriptor
@@ -90,6 +91,16 @@ pgagroal_connect(const char* hostname, int port, int* fd, bool keep_alive, bool 
  */
 int
 pgagroal_connect_unix_socket(const char* directory, const char* file, int* fd);
+
+/**
+ * Connect to the Unix Domain Socket of a PostgreSQL server
+ * @param directory The directory
+ * @param port The port of the server
+ * @param fd The resulting descriptor
+ * @return 0 upon success, otherwise 1
+ */
+int
+pgagroal_connect_server_unix_socket(const char* directory, int port, int* fd);
 
 /**
  * Is the socket valid

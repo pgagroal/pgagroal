@@ -333,6 +333,7 @@ pgagroal_server_query_execute(int server_idx, char* user, char* database, char* 
    struct main_configuration* config;
    struct server* srv;
    int fd = -1;
+   int ret;
    char buffer[1024];
    struct message* msg = NULL;
    struct message* startup_msg = NULL;
@@ -349,7 +350,16 @@ pgagroal_server_query_execute(int server_idx, char* user, char* database, char* 
    config = (struct main_configuration*)shmem;
    srv = &config->servers[server_idx];
 
-   if (pgagroal_connect(srv->host, srv->port, &fd, true, false) != 0)
+   if (srv->host[0] == '/')
+   {
+      ret = pgagroal_connect_server_unix_socket(srv->host, srv->port, &fd);
+   }
+   else
+   {
+      ret = pgagroal_connect(srv->host, srv->port, &fd, true, false);
+   }
+
+   if (ret)
    {
       pgagroal_log_debug("server_query: Failed to connect to server %d (%s:%d)",
                          server_idx, srv->host, srv->port);

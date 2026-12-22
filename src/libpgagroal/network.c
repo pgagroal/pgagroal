@@ -427,6 +427,46 @@ pgagroal_connect_unix_socket(const char* directory, const char* file, int* fd)
    return 0;
 }
 
+/**
+ *
+ */
+int
+pgagroal_connect_server_unix_socket(const char* directory, int port, int* fd)
+{
+   int length;
+   struct sockaddr_un addr;
+
+   *fd = -1;
+
+   memset(&addr, 0, sizeof(addr));
+   addr.sun_family = AF_UNIX;
+   length = pgagroal_snprintf(&addr.sun_path[0], sizeof(addr.sun_path), "%s/%s.%d", directory, PG_UDS, port);
+
+   if (length < 0 || (size_t)length >= sizeof(addr.sun_path))
+   {
+      pgagroal_log_error("pgagroal_connect_server_unix_socket: path too long: %s/%s.%d", directory, PG_UDS, port);
+      return 1;
+   }
+
+   if ((*fd = socket(AF_UNIX, SOCK_STREAM, 0)) == -1)
+   {
+      pgagroal_log_warn("pgagroal_connect_server_unix_socket: socket: %s %s", addr.sun_path, strerror(errno));
+      errno = 0;
+      return 1;
+   }
+
+   if (connect(*fd, (struct sockaddr*)&addr, sizeof(addr)) == -1)
+   {
+      pgagroal_log_trace("pgagroal_connect_server_unix_socket: connect: %s %s", addr.sun_path, strerror(errno));
+      pgagroal_disconnect(*fd);
+      errno = 0;
+      *fd = -1;
+      return 1;
+   }
+
+   return 0;
+}
+
 bool
 pgagroal_socket_isvalid(int fd)
 {
