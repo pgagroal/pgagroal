@@ -630,6 +630,10 @@ main(int argc, char** argv)
       {
          errx(1, "Too many sections in the configuration file <%s>", configuration_path);
       }
+      else if (ret == PGAGROAL_CONFIGURATION_STATUS_KO)
+      {
+         errx(1, "Invalid configuration file <%s>", configuration_path);
+      }
 
       if (logfile)
       {
@@ -654,6 +658,11 @@ main(int argc, char** argv)
       {
          if (!remote_connection)
          {
+            if (ret == PGAGROAL_CONFIGURATION_STATUS_KO)
+            {
+               errx(1, "Invalid configuration file <%s>", PGAGROAL_DEFAULT_CONF_FILE);
+            }
+
             errx(1, "Host (-h) and port (-p) must be specified to connect to the remote host");
          }
       }
