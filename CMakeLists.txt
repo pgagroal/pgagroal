@@ -66,7 +66,6 @@ include(CheckCCompilerFlag)
 include(CheckCSourceCompiles)
 include(CheckIncludeFile)
 include(CheckLinkerFlag)
-include(CheckFunctionExists)
 include(FindPackageHandleStandardArgs)
 include(GNUInstallDirs)
 
@@ -200,8 +199,6 @@ if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
   else ()
   message(STATUS "systemd not found; building without systemd support")
   endif()
-
-  check_function_exists(epoll_pwait2 HAVE_EPOLL_PWAIT2)
 endif()
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/src/")

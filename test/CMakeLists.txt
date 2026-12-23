@@ -7,6 +7,16 @@ if (check)
     add_compile_definitions(HAVE_EXECINFO_H)
   endif()
 
+  # The size of the event loop structs in ev.h depends on these, so they must
+  # match the ones used for libpgagroal
+  if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
+    add_compile_definitions(HAVE_LINUX)
+    if (HAVE_IO_URING_CONSTANTS)
+      add_compile_definitions(HAVE_IO_URING)
+      include_directories(${LIBURING_INCLUDE_DIRS})
+    endif()
+  endif()
+
   if (CMAKE_BUILD_TYPE MATCHES Debug)
     add_compile_options(-O0)
     add_compile_options(-DDEBUG)

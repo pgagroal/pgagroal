@@ -106,6 +106,9 @@ int main(void) {
   endforeach()
   set(CMAKE_REQUIRED_INCLUDES "")
 
+  # The tests include ev.h too, so they need the same result
+  set(HAVE_IO_URING_CONSTANTS ${HAVE_IO_URING_CONSTANTS} PARENT_SCOPE)
+
   if (HAVE_IO_URING_CONSTANTS)
     add_compile_options(-DHAVE_IO_URING)
     include_directories(${LIBURING_INCLUDE_DIRS})
