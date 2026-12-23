@@ -35,6 +35,7 @@
 #include <mctf.h>
 #include <utils.h>
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -173,6 +174,39 @@ MCTF_TEST(test_configuration_time_format_output)
    MCTF_ASSERT_STR_EQ(str, "2000-01-01T00:00:00Z", cleanup, "y2000 timestamp");
    free(str);
    str = NULL;
+
+   // Timestamp before epoch
+   t = PGAGROAL_TIME_SEC(-1);
+   ret = pgagroal_time_format(t, FORMAT_TIME_TIMESTAMP, &str);
+   MCTF_ASSERT_INT_EQ(ret, 0, cleanup, "time_format pre-epoch timestamp should return 0");
+   MCTF_ASSERT_STR_EQ(str, "1969-12-31T23:59:59Z", cleanup, "pre-epoch timestamp");
+   free(str);
+   str = NULL;
+
+   // Timestamp before year 1000 must zero-pad the year to 4 digits
+   t = PGAGROAL_TIME_SEC(-30610224001LL);
+   ret = pgagroal_time_format(t, FORMAT_TIME_TIMESTAMP, &str);
+   MCTF_ASSERT_INT_EQ(ret, 0, cleanup, "time_format pre-1000 timestamp should return 0");
+   MCTF_ASSERT_STR_EQ(str, "0999-12-31T23:59:59Z", cleanup, "pre-1000 timestamp");
+   free(str);
+   str = NULL;
+
+   // Timestamp out of gmtime_r() range should return error
+   t = PGAGROAL_TIME_SEC(INT64_MAX);
+   ret = pgagroal_time_format(t, FORMAT_TIME_TIMESTAMP, &str);
+   MCTF_ASSERT_INT_EQ(ret, 1, cleanup, "INT64_MAX timestamp should return 1");
+
+   // Huge year that overflows 32-bit int on (tm_year + 1900) where gmtime_r() succeeds
+   t = PGAGROAL_TIME_SEC(67767976233532800LL);
+   ret = pgagroal_time_format(t, FORMAT_TIME_TIMESTAMP, &str);
+   MCTF_ASSERT(ret == 0 || ret == 1, cleanup, "huge timestamp should succeed cleanly or return 1");
+   if (ret == 0)
+   {
+      MCTF_ASSERT_PTR_NONNULL(str, cleanup, "huge timestamp output must be non-NULL on success");
+      MCTF_ASSERT(strncmp(str, "2147483648-", 11) == 0, cleanup, "huge timestamp year should not overflow");
+      free(str);
+      str = NULL;
+   }
 
    // NULL output should return error
    ret = pgagroal_time_format(t, FORMAT_TIME_S, NULL);
