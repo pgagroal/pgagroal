@@ -57,6 +57,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <err.h>
 #ifdef HAVE_SYSTEMD
 #include <systemd/sd-daemon.h>
@@ -451,6 +452,8 @@ pgagroal_validate_configuration(void* shm, bool has_unix_socket, bool has_main_s
 {
    bool tls;
    struct stat st;
+   int length;
+   struct sockaddr_un addr;
    struct main_configuration* config;
 #if HAVE_LINUX && HAVE_IO_URING
    int fd;
@@ -492,6 +495,16 @@ pgagroal_validate_configuration(void* shm, bool has_unix_socket, bool has_main_s
       {
          pgagroal_log_fatal("pgagroal: unix_socket_dir is not a directory (%s)", config->unix_socket_dir);
          return 1;
+      }
+
+      if (config->pipeline == PIPELINE_TRANSACTION)
+      {
+         length = pgagroal_snprintf(NULL, 0, "%s/.s.pgagroal.%d.%d", config->unix_socket_dir, INT_MAX, config->common.port);
+         if (length < 0 || (size_t)length >= sizeof(addr.sun_path))
+         {
+            pgagroal_log_fatal("pgagroal: unix_socket_dir is too long for the transaction pipeline (%s)", config->unix_socket_dir);
+            return 1;
+         }
       }
    }
 
