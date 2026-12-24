@@ -202,7 +202,7 @@ pgagroal_worker(int client_fd, char* address, char** argv)
 
    if (config->common.log_disconnections)
    {
-      if (auth_status == AUTH_SUCCESS)
+      if (auth_status == AUTH_SUCCESS && slot != -1)
       {
          pgagroal_log_info("disconnect: user=%s database=%s address=%s", config->connections[slot].username,
                            config->connections[slot].database, address);
@@ -213,16 +213,20 @@ pgagroal_worker(int client_fd, char* address, char** argv)
       }
    }
 
+   if (started)
+   {
+      p.stop(loop, &client_io);
+      pgagroal_prometheus_session_time(difftime(time(NULL), start_time));
+      pgagroal_event_loop_destroy();
+      if (config->pipeline == PIPELINE_TRANSACTION)
+      {
+         slot = client_io.slot;
+      }
+   }
+
    /* Return to pool */
    if (slot != -1)
    {
-      if (started)
-      {
-         p.stop(loop, &client_io);
-         pgagroal_prometheus_session_time(difftime(time(NULL), start_time));
-         pgagroal_event_loop_destroy();
-      }
-
       /* After a client failure the server may still be sending the result of the
        * last query, so the connection can't be reused. The transaction pipeline
        * returns its connections itself. */
