@@ -458,6 +458,25 @@ MCTF_TEST_NEGATIVE(test_compression_string_null_and_invalid)
    free(decompressed);
    decompressed = NULL;
 
+   {
+      char high_ratio_input[1025];
+      memset(high_ratio_input, 'a', sizeof(high_ratio_input) - 1);
+      high_ratio_input[sizeof(high_ratio_input) - 1] = '\0';
+
+      MCTF_ASSERT_INT_EQ(pgagroal_lz4c_string(high_ratio_input, &compressed, &compressed_size), 0, cleanup,
+                         "lz4 compress high-ratio input");
+      MCTF_ASSERT(compressed_size * 4 < strlen(high_ratio_input), cleanup,
+                  "expected >4:1 compression ratio for regression test");
+      MCTF_ASSERT_INT_EQ(pgagroal_lz4d_string(compressed, compressed_size, &decompressed), 0, cleanup,
+                         "lz4 decompress >4:1 ratio should succeed");
+      MCTF_ASSERT_PTR_NONNULL(decompressed, cleanup, "lz4 decompressed output should not be NULL");
+      MCTF_ASSERT_STR_EQ(decompressed, high_ratio_input, cleanup, "lz4 round-trip mismatch");
+      free(compressed);
+      compressed = NULL;
+      free(decompressed);
+      decompressed = NULL;
+   }
+
    /* BZIP2 */
    MCTF_ASSERT_INT_EQ(pgagroal_bzip2_string(NULL, &compressed, &compressed_size), 1, cleanup,
                       "bzip2 compress NULL input should fail");
