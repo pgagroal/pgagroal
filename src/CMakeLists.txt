@@ -584,3 +584,16 @@ endif()
 target_link_libraries(pgagroal-config-bin pgagroal)
 
 install(TARGETS pgagroal-config-bin DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+#
+# Build pgagroal-muse
+#
+add_executable(pgagroal-muse-bin muse.c ${RESOURCE_OBJECT})
+if (CMAKE_C_LINK_PIE_SUPPORTED)
+  set_target_properties(pgagroal-muse-bin PROPERTIES LINKER_LANGUAGE C POSITION_INDEPENDENT_CODE TRUE OUTPUT_NAME pgagroal-muse)
+else()
+  set_target_properties(pgagroal-muse-bin PROPERTIES LINKER_LANGUAGE C POSITION_INDEPENDENT_CODE FALSE OUTPUT_NAME pgagroal-muse)
+endif()
+target_link_libraries(pgagroal-muse-bin pgagroal)
+
+install(TARGETS pgagroal-muse-bin DESTINATION ${CMAKE_INSTALL_BINDIR})
