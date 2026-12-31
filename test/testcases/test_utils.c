@@ -639,3 +639,39 @@ cleanup:
    free(resolved);
    MCTF_FINISH();
 }
+
+MCTF_TEST(test_utils_remove_all_whitespace)
+{
+   char* empty_input = strdup("");
+   char* out = NULL;
+
+   MCTF_ASSERT_PTR_NULL(pgagroal_remove_all_whitespace(NULL), cleanup,
+                        "NULL input should return NULL");
+
+   MCTF_ASSERT_PTR_NONNULL(empty_input, cleanup, "strdup failed");
+   out = pgagroal_remove_all_whitespace(empty_input);
+   MCTF_ASSERT_PTR_NONNULL(out, cleanup, "empty string should return newly allocated string");
+   MCTF_ASSERT(out != empty_input, cleanup, "empty string must not alias input pointer");
+   MCTF_ASSERT_STR_EQ(out, "", cleanup, "empty string should remain empty");
+   free(empty_input);
+   empty_input = NULL;
+   free(out);
+   out = NULL;
+
+   out = pgagroal_remove_all_whitespace(" \t\r\n ");
+   MCTF_ASSERT_PTR_NONNULL(out, cleanup, "whitespace-only string should return empty string, not NULL");
+   MCTF_ASSERT_STR_EQ(out, "", cleanup, "whitespace-only string should strip to empty string");
+   free(out);
+   out = NULL;
+
+   out = pgagroal_remove_all_whitespace(" a\tb\nc\rd ");
+   MCTF_ASSERT_PTR_NONNULL(out, cleanup, "mixed whitespace string should allocate result");
+   MCTF_ASSERT_STR_EQ(out, "abcd", cleanup, "all ASCII whitespace should be removed");
+   free(out);
+   out = NULL;
+
+cleanup:
+   free(empty_input);
+   free(out);
+   MCTF_FINISH();
+}

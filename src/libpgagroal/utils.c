@@ -2014,28 +2014,31 @@ char*
 pgagroal_remove_all_whitespace(char* orig)
 {
    size_t length;
+   size_t j = 0;
    char c = 0;
    char* result = NULL;
 
-   if (orig == NULL || strlen(orig) == 0)
+   if (orig == NULL)
    {
-      return orig;
+      return NULL;
    }
 
    length = strlen(orig);
+   result = (char*)malloc(length + 1);
+   if (result == NULL)
+   {
+      return NULL;
+   }
 
    for (size_t i = 0; i < length; i++)
    {
-      c = *(orig + i);
-      if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+      c = orig[i];
+      if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
       {
-         /* Skip whitespace */
-      }
-      else
-      {
-         result = pgagroal_append_char(result, c);
+         result[j++] = c;
       }
    }
+   result[j] = '\0';
 
    return result;
 }
