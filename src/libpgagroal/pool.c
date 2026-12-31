@@ -448,6 +448,7 @@ retry2:
    }
 
 timeout:
+   *slot = -1;
    if (config->common.metrics > 0)
    {
       atomic_store(&prometheus->client_wait_time, difftime(time(NULL), start_time));
@@ -458,6 +459,7 @@ timeout:
    return 1;
 
 error:
+   *slot = -1;
    if (best_rule >= 0)
    {
       atomic_fetch_sub(&config->limits[best_rule].active_connections, 1);

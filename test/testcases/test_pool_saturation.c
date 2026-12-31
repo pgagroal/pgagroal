@@ -27,16 +27,23 @@
  */
 
 #include <pgagroal.h>
+#include <configuration.h>
+#include <pool.h>
+#include <shmem.h>
 
 #include <tsclient.h>
 #include <mctf.h>
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Upper bound on max_connections for the retry-path saturation test: above
  * this, oversubscribing the pool would spawn more backends than PostgreSQL's
  * default max_connections and the CI runner can sustain. */
 #define MAX_SATURATION_CONNECTIONS 16
+
+static int get_connection_from_dead_server(bool failover, int* slot);
 
 /*
  * Smoke test for pgagroal_tsclient_execute_concurrent_holds(): two concurrent
@@ -185,4 +192,75 @@ MCTF_TEST(test_pgagroal_pool_max_size_cap)
                peak, max_size);
 cleanup:
    MCTF_FINISH();
+}
+
+/*
+ * Regression tests for issue #1255: when no connection could be made,
+ * pgagroal_get_connection() gave the slot back but left *slot set. The worker
+ * then killed that slot, which another client could already be using, and
+ * active_connections went below 0.
+ */
+MCTF_TEST(test_pgagroal_pool_error_resets_slot)
+{
+   int slot = 0;
+   int ret = 0;
+
+   ret = get_connection_from_dead_server(false, &slot);
+   MCTF_ASSERT_INT_EQ(ret, 2, cleanup, "a failed connect must return an error");
+   MCTF_ASSERT_INT_EQ(slot, -1, cleanup, "the slot must be reset after a failed connect");
+cleanup:
+   MCTF_FINISH();
+}
+
+/* With failover the failed connect is retried, and ends in the timeout path */
+MCTF_TEST(test_pgagroal_pool_timeout_resets_slot)
+{
+   int slot = 0;
+   int ret = 0;
+
+   ret = get_connection_from_dead_server(true, &slot);
+   MCTF_ASSERT_INT_EQ(ret, 1, cleanup, "a failed retry must return a timeout");
+   MCTF_ASSERT_INT_EQ(slot, -1, cleanup, "the slot must be reset after a timeout");
+cleanup:
+   MCTF_FINISH();
+}
+
+static int
+get_connection_from_dead_server(bool failover, int* slot)
+{
+   int ret = -1;
+   SSL* ssl = NULL;
+   void* saved_shmem = shmem;
+   struct main_configuration* config = NULL;
+
+   config = calloc(1, sizeof(struct main_configuration) + sizeof(struct connection));
+   if (config == NULL)
+   {
+      return -1;
+   }
+
+   pgagroal_init_configuration(config);
+   config->max_connections = 1;
+   config->blocking_timeout = PGAGROAL_TIME_DISABLED;
+   config->failover = failover;
+   atomic_init(&config->states[0], STATE_NOTINIT);
+
+   /* The directory doesn't exist, so the connect always fails */
+   config->number_of_servers = 1;
+   config->servers[0].valid = true;
+   config->servers[0].port = 5432;
+   snprintf(config->servers[0].name, sizeof(config->servers[0].name), "primary");
+   snprintf(config->servers[0].host, sizeof(config->servers[0].host), "/pgagroal-no-such-directory");
+   atomic_init(&config->servers[0].state, SERVER_PRIMARY);
+
+   shmem = config;
+
+   /* A failed connect forks a child, which must not print our buffers again */
+   fflush(NULL);
+   ret = pgagroal_get_connection("user", "database", true, false, slot, &ssl);
+
+   shmem = saved_shmem;
+   free(config);
+
+   return ret;
 }
