@@ -112,6 +112,7 @@ static void reload_set_configuration(SSL* ssl, int client_fd, uint8_t compressio
 static void create_pidfile_or_exit(void);
 static void remove_pidfile(void);
 static void shutdown_ports(bool remove);
+static void close_health_check_ports(void);
 
 static char** argv_ptr;
 static int main_argc;
@@ -1306,11 +1307,6 @@ read_superuser_path:
    start_uds();
    start_io();
 
-   if (config->health_check)
-   {
-      pgagroal_health_check(argc, argv);
-   }
-
    if (pgagroal_check_server_identifiers(true))
    {
       pgagroal_log_fatal("pgagroal: Duplicate server system identifiers detected");
@@ -1392,6 +1388,11 @@ read_superuser_path:
       }
 
       start_console();
+   }
+
+   if (config->health_check)
+   {
+      pgagroal_health_check(argc, argv, close_health_check_ports);
    }
 
    pgagroal_log_info("pgagroal: %s started on %s:%d",
@@ -3401,7 +3402,7 @@ manage_health_check_worker(void)
    // If it was stopped and now enabled, start it (if not already running)
    else if (config->health_check && config->health_check_pid == 0)
    {
-      pgagroal_health_check(main_argc, main_argv);
+      pgagroal_health_check(main_argc, main_argv, close_health_check_ports);
    }
 }
 
@@ -3551,6 +3552,12 @@ remove_pidfile(void)
          warn("Cannot remove PID file <%s>", config->pidfile);
       }
    }
+}
+
+static void
+close_health_check_ports(void)
+{
+   shutdown_ports(false);
 }
 
 static void

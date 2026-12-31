@@ -39,9 +39,12 @@ extern "C" {
 
 /**
  * Start the health check process
+ * @param argc The argument count
+ * @param argv The argument values
+ * @param on_fork Optional callback invoked in the child process after fork
  */
 void
-pgagroal_health_check(int argc, char** argv);
+pgagroal_health_check(int argc, char** argv, void (*on_fork)(void));
 
 /**
  * Stop the health check process

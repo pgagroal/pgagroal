@@ -50,7 +50,7 @@ static int server_probe(int server_idx, bool* up, int* auth_type);
  * Entry point for the health check worker
  */
 void
-pgagroal_health_check(int argc, char** argv)
+pgagroal_health_check(int argc, char** argv, void (*on_fork)(void))
 {
    pid_t pid;
    struct main_configuration* config;
@@ -74,6 +74,11 @@ pgagroal_health_check(int argc, char** argv)
    }
    else if (pid == 0)
    {
+      if (on_fork != NULL)
+      {
+         on_fork();
+      }
+
       pgagroal_start_logging();
 
       /* Restore default signal handlers so we can be terminated by main process */
