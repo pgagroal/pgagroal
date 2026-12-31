@@ -1156,3 +1156,76 @@ cleanup:
    pgagroal_json_destroy(res);
    MCTF_FINISH();
 }
+
+static int
+write_scratch_conf(char* path, const char* content)
+{
+   FILE* file = NULL;
+   int fd = mkstemp(path);
+
+   if (fd == -1)
+   {
+      return 1;
+   }
+
+   file = fdopen(fd, "w");
+   if (file == NULL)
+   {
+      close(fd);
+      return 1;
+   }
+
+   fputs(content, file);
+   fclose(file);
+
+   return 0;
+}
+
+MCTF_TEST(test_configuration_no_server_section)
+{
+   /* A file without a server section must not write a server: srv was not
+    * initialized, so a server name left on the stack by an earlier read
+    * made it copy srv to servers[-1], over the end of states[]. */
+   char with_server[] = "/tmp/pgagroal_server_XXXXXX";
+   char without_server[] = "/tmp/pgagroal_no_server_XXXXXX";
+   struct main_configuration* config = NULL;
+   char* states = NULL;
+   bool created_with = false;
+   bool created_without = false;
+
+   config = (struct main_configuration*)calloc(1, sizeof(struct main_configuration));
+   states = (char*)malloc(sizeof(config->states));
+   MCTF_ASSERT(config != NULL && states != NULL, cleanup, "out of memory");
+
+   MCTF_ASSERT_INT_EQ(write_scratch_conf(with_server, "[pgagroal]\nhost = localhost\nport = 2345\n\n[primary]\nhost = localhost\nport = 5432\n"), 0,
+                      cleanup, "could not write the scratch config file");
+   created_with = true;
+   MCTF_ASSERT_INT_EQ(write_scratch_conf(without_server, "[pgagroal]\nhost = localhost\nport = 2345\n"), 0,
+                      cleanup, "could not write the scratch config file");
+   created_without = true;
+
+   pgagroal_init_configuration(config);
+   MCTF_ASSERT_INT_EQ(pgagroal_read_configuration(config, with_server, false), 0, cleanup, "the file with a server must be read");
+   MCTF_ASSERT_INT_EQ(config->number_of_servers, 1, cleanup, "one server");
+
+   memset(config, 0, sizeof(struct main_configuration));
+   pgagroal_init_configuration(config);
+   memcpy(states, config->states, sizeof(config->states));
+
+   MCTF_ASSERT_INT_EQ(pgagroal_read_configuration(config, without_server, false), 0, cleanup, "the file without a server must be read");
+   MCTF_ASSERT_INT_EQ(config->number_of_servers, 0, cleanup, "no server");
+   MCTF_ASSERT(memcmp(states, config->states, sizeof(config->states)) == 0, cleanup, "states[] must not be overwritten");
+
+cleanup:
+   if (created_with)
+   {
+      unlink(with_server);
+   }
+   if (created_without)
+   {
+      unlink(without_server);
+   }
+   free(states);
+   free(config);
+   MCTF_FINISH();
+}

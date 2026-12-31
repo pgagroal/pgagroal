@@ -280,6 +280,7 @@ pgagroal_read_configuration(void* shm, char* filename, bool emit_warnings)
 
    memset(&section, 0, LINE_LENGTH);
    memset(&sections, 0, sizeof(struct config_section) * NUMBER_OF_SERVERS + 1);
+   memset(&srv, 0, sizeof(struct server));
    config = (struct main_configuration*)shm;
 
    while (fgets(line, sizeof(line), file))
@@ -1019,6 +1020,7 @@ pgagroal_vault_read_configuration(void* shm, char* filename, bool emit_warnings)
 
    memset(&section, 0, LINE_LENGTH);
    memset(&sections, 0, sizeof(struct config_section) * 2);
+   memset(&srv, 0, sizeof(struct vault_server));
    config = (struct vault_configuration*)shm;
 
    while (fgets(line, sizeof(line), file))
