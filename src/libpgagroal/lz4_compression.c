@@ -36,6 +36,7 @@
 
 /* system */
 #include <dirent.h>
+#include <limits.h>
 #include "lz4.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +88,7 @@ int
 pgagroal_lz4d_string(unsigned char* compressed_buffer, size_t compressed_size, char** output_string)
 {
    size_t max_decompressed_size;
+   size_t max_limit;
    int decompressed_size;
 
    if (output_string == NULL)
@@ -96,30 +98,41 @@ pgagroal_lz4d_string(unsigned char* compressed_buffer, size_t compressed_size, c
 
    *output_string = NULL;
 
-   if (compressed_buffer == NULL || compressed_size == 0)
+   if (compressed_buffer == NULL || compressed_size == 0 || compressed_size > (size_t)INT_MAX)
    {
       return 1;
    }
 
-   max_decompressed_size = compressed_size * 4;
+   max_limit = (compressed_size > ((size_t)INT_MAX - 1) / 256) ? (size_t)INT_MAX - 1 : compressed_size * 256;
+   max_decompressed_size = (compressed_size > (size_t)INT_MAX / 4) ? (size_t)INT_MAX - 1 : compressed_size * 4;
 
-   *output_string = (char*)malloc(max_decompressed_size + 1);
-   if (*output_string == NULL)
+   while (true)
    {
-      pgagroal_log_error("LZ4: Allocation failed");
-      return 1;
+      char* buf = (char*)malloc(max_decompressed_size + 1);
+      if (buf == NULL)
+      {
+         pgagroal_log_error("LZ4: Allocation failed");
+         return 1;
+      }
+
+      decompressed_size = LZ4_decompress_safe((const char*)compressed_buffer, buf, (int)compressed_size, (int)max_decompressed_size);
+      if (decompressed_size >= 0)
+      {
+         buf[decompressed_size] = '\0';
+         *output_string = buf;
+         return 0;
+      }
+
+      free(buf);
+
+      if (max_decompressed_size >= max_limit)
+      {
+         break;
+      }
+
+      max_decompressed_size = (max_decompressed_size > max_limit / 2) ? max_limit : max_decompressed_size * 2;
    }
 
-   decompressed_size = LZ4_decompress_safe((const char*)compressed_buffer, *output_string, compressed_size, max_decompressed_size);
-   if (decompressed_size < 0)
-   {
-      pgagroal_log_error("LZ4: Decompress failed");
-      free(*output_string);
-      *output_string = NULL;
-      return 1;
-   }
-
-   (*output_string)[decompressed_size] = '\0';
-
-   return 0;
+   pgagroal_log_error("LZ4: Decompress failed");
+   return 1;
 }
