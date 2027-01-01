@@ -56,6 +56,7 @@
 
 static int bind_host(const char* hostname, int port, int** fds, int* length, int* buffer_size, bool no_delay, int backlog);
 static int socket_buffers(int fd);
+static int connect_unix_socket_path(const char* path, int* fd);
 
 /**
  *
@@ -394,15 +395,40 @@ int
 pgagroal_connect_unix_socket(const char* directory, const char* file, int* fd)
 {
    char buf[107];
-   struct sockaddr_un addr;
-
    struct main_configuration* config;
 
    config = (struct main_configuration*)shmem;
 
+   /* pgagroal's own sockets have the port in their name, so instances don't share them */
+   memset(&buf, 0, sizeof(buf));
+   pgagroal_snprintf(&buf[0], sizeof(buf), "%s/%s.%d", directory, file, config->common.port);
+
+   return connect_unix_socket_path(&buf[0], fd);
+}
+
+/**
+ *
+ */
+int
+pgagroal_connect_server_unix_socket(const char* directory, int port, int* fd)
+{
+   char buf[107];
+
+   /* PostgreSQL's socket is named after the server's port only */
+   memset(&buf, 0, sizeof(buf));
+   pgagroal_snprintf(&buf[0], sizeof(buf), "%s/%s.%d", directory, PG_UDS, port);
+
+   return connect_unix_socket_path(&buf[0], fd);
+}
+
+static int
+connect_unix_socket_path(const char* path, int* fd)
+{
+   struct sockaddr_un addr;
+
    if ((*fd = socket(AF_UNIX, SOCK_STREAM, 0)) == -1)
    {
-      pgagroal_log_warn("pgagroal_connect_unix_socket: socket: %s %s", directory, strerror(errno));
+      pgagroal_log_warn("pgagroal_connect_unix_socket: socket: %s %s", path, strerror(errno));
       errno = 0;
       return 1;
    }
@@ -410,14 +436,11 @@ pgagroal_connect_unix_socket(const char* directory, const char* file, int* fd)
    memset(&addr, 0, sizeof(addr));
    addr.sun_family = AF_UNIX;
 
-   memset(&buf, 0, sizeof(buf));
-   pgagroal_snprintf(&buf[0], sizeof(buf), "%s/%s.%d", directory, file, config->common.port);
-
-   strncpy(addr.sun_path, &buf[0], sizeof(addr.sun_path) - 1);
+   strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
 
    if (connect(*fd, (struct sockaddr*)&addr, sizeof(addr)) == -1)
    {
-      pgagroal_log_trace("pgagroal_connect_unix_socket: connect: %s/%s.%d %s", directory, file, config->common.port, strerror(errno));
+      pgagroal_log_trace("pgagroal_connect_unix_socket: connect: %s %s", path, strerror(errno));
       pgagroal_disconnect(*fd);
       errno = 0;
       *fd = -1;

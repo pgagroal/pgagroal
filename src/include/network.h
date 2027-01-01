@@ -92,6 +92,16 @@ int
 pgagroal_connect_unix_socket(const char* directory, const char* file, int* fd);
 
 /**
+ * Connect to the Unix Domain Socket of a PostgreSQL server
+ * @param directory The socket directory of the server
+ * @param port The port of the server
+ * @param fd The resulting descriptor
+ * @return 0 upon success, otherwise 1
+ */
+int
+pgagroal_connect_server_unix_socket(const char* directory, int port, int* fd);
+
+/**
  * Is the socket valid
  * @param fd The descriptor
  * @return True upon success, otherwise false

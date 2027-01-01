@@ -230,11 +230,7 @@ session_periodic(void)
 
                   if (config->servers[server].host[0] == '/')
                   {
-                     char pgsql[MISC_LENGTH];
-
-                     memset(&pgsql, 0, sizeof(pgsql));
-                     pgagroal_snprintf(&pgsql[0], sizeof(pgsql), ".s.PGSQL.%d", config->servers[server].port);
-                     ret = pgagroal_connect_unix_socket(config->servers[server].host, &pgsql[0], &socket);
+                     ret = pgagroal_connect_server_unix_socket(config->servers[server].host, config->servers[server].port, &socket);
                   }
                   else
                   {
