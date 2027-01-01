@@ -36,6 +36,18 @@ extern "C" {
 #include <pgagroal.h>
 
 /**
+ * Set up test environment before each test
+ */
+void
+pgagroal_test_setup(void);
+
+/**
+ * Tear down test environment after each test
+ */
+void
+pgagroal_test_teardown(void);
+
+/**
  * Assert that conf set succeeds
  * @param key The configuration key
  * @param value The value to set

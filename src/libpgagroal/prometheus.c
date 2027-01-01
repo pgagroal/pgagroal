@@ -1233,9 +1233,9 @@ static int
 resolve_page(struct message* msg)
 {
    char* from = NULL;
-   int index;
+   ssize_t index;
 
-   if (msg->length < 3 || strncmp((char*)msg->data, "GET", 3) != 0)
+   if (msg == NULL || msg->data == NULL || msg->length < 5 || strncmp((char*)msg->data, "GET ", 4) != 0)
    {
       pgagroal_log_debug("Promethus: Not a GET request");
       return BAD_REQUEST;
@@ -1244,9 +1244,14 @@ resolve_page(struct message* msg)
    index = 4;
    from = (char*)msg->data + index;
 
-   while (pgagroal_read_byte(msg->data + index) != ' ')
+   while (index < msg->length && pgagroal_read_byte(msg->data + index) != ' ')
    {
       index++;
+   }
+
+   if (index >= msg->length)
+   {
+      return BAD_REQUEST;
    }
 
    pgagroal_write_byte(msg->data + index, '\0');

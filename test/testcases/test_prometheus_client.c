@@ -27,8 +27,12 @@
  *
  */
 #include <pgagroal.h>
+#include <console.h>
 #include <mctf.h>
+#include <prometheus.h>
 #include <prometheus_client.h>
+#include <shmem.h>
+#include <tscommon.h>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -38,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 struct mock_http_server_args
@@ -216,5 +221,126 @@ MCTF_TEST_NEGATIVE(test_prometheus_client_chunked_bounds)
    MCTF_ASSERT(res != 0, cleanup, "negative chunk length must fail");
 
 cleanup:
+   MCTF_FINISH();
+}
+
+static int
+send_malformed_http_and_read(bool use_console, const char* req, char* resp, size_t resp_size)
+{
+   int sv[2] = {-1, -1};
+   pid_t pid;
+   int status = 0;
+   size_t total = 0;
+   ssize_t n;
+
+   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+   {
+      return 1;
+   }
+
+   pid = fork();
+   if (pid < 0)
+   {
+      close(sv[0]);
+      close(sv[1]);
+      return 1;
+   }
+
+   if (pid == 0)
+   {
+      close(sv[0]);
+      if (use_console)
+      {
+         pgagroal_console(NULL, sv[1]);
+      }
+      else
+      {
+         pgagroal_prometheus(NULL, sv[1]);
+      }
+      _exit(0);
+   }
+
+   close(sv[1]);
+   n = send(sv[0], req, strlen(req), 0);
+   if (n < 0 || (size_t)n != strlen(req))
+   {
+      close(sv[0]);
+      waitpid(pid, &status, 0);
+      return 1;
+   }
+
+   while (total + 1 < resp_size)
+   {
+      n = recv(sv[0], resp + total, resp_size - 1 - total, 0);
+      if (n <= 0)
+      {
+         break;
+      }
+      total += (size_t)n;
+   }
+   resp[total] = '\0';
+   close(sv[0]);
+
+   if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status))
+   {
+      return 1;
+   }
+
+   return 0;
+}
+
+MCTF_TEST(test_http_resolve_page_malformed_get)
+{
+   char resp[512];
+   const char* malformed[] = {"GET", "GET ", "GET /", "GET /metrics\r\n", "GET /api\r\n"};
+   void* orig_shmem = shmem;
+   void* orig_prometheus_shmem = prometheus_shmem;
+   struct main_configuration* cfg = NULL;
+   size_t prometheus_shmem_size = 0;
+
+   pgagroal_test_setup();
+
+   cfg = calloc(1, sizeof(struct main_configuration));
+   MCTF_ASSERT_PTR_NONNULL(cfg, cleanup, "calloc main_configuration failed");
+   if (orig_shmem != NULL)
+   {
+      memcpy(cfg, orig_shmem, sizeof(struct main_configuration));
+   }
+   cfg->common.metrics = 9090;
+   cfg->common.authentication_timeout = PGAGROAL_TIME_SEC(5);
+   shmem = cfg;
+
+   if (orig_prometheus_shmem == NULL)
+   {
+      MCTF_ASSERT_INT_EQ(pgagroal_init_prometheus(&prometheus_shmem_size, &prometheus_shmem), 0,
+                         cleanup, "pgagroal_init_prometheus failed");
+   }
+
+   for (size_t i = 0; i < sizeof(malformed) / sizeof(malformed[0]); i++)
+   {
+      MCTF_ASSERT_INT_EQ(send_malformed_http_and_read(false, malformed[i], resp, sizeof(resp)), 0,
+                         cleanup, "prometheus handler crashed or failed on malformed request %s", malformed[i]);
+      MCTF_ASSERT_PTR_NONNULL(strstr(resp, "400 Bad Request"), cleanup,
+                              "prometheus expected 400 Bad Request for %s, got: %s", malformed[i], resp);
+
+      MCTF_ASSERT_INT_EQ(send_malformed_http_and_read(true, malformed[i], resp, sizeof(resp)), 0,
+                         cleanup, "console handler crashed or failed on malformed request %s", malformed[i]);
+      MCTF_ASSERT_PTR_NONNULL(strstr(resp, "400 Bad Request"), cleanup,
+                              "console expected 400 Bad Request for %s, got: %s", malformed[i], resp);
+   }
+
+cleanup:
+   if (orig_prometheus_shmem == NULL && prometheus_shmem != NULL)
+   {
+      pgagroal_destroy_shared_memory(prometheus_shmem, prometheus_shmem_size);
+      prometheus_shmem = NULL;
+   }
+   else
+   {
+      prometheus_shmem = orig_prometheus_shmem;
+   }
+   shmem = orig_shmem;
+   free(cfg);
+   pgagroal_test_teardown();
    MCTF_FINISH();
 }

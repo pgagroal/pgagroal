@@ -34,6 +34,16 @@
 #include <string.h>
 
 void
+pgagroal_test_setup(void)
+{
+}
+
+void
+pgagroal_test_teardown(void)
+{
+}
+
+void
 pgagroal_test_assert_conf_set_fail(char* key, char* value)
 {
    struct main_configuration config;
