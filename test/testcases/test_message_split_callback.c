@@ -28,11 +28,20 @@
  */
 
 #include <pgagroal.h>
+#include <configuration.h>
 #include <message.h>
+#include <shmem.h>
+#include <tsclient.h>
 #include <utils.h>
 #include <mctf.h>
 
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 static int
 append_message(char* buffer, int offset, char kind, const char* payload, int payload_len)
@@ -347,5 +356,367 @@ MCTF_TEST(test_message_rfq_null_guards)
                "a NULL in_tx must be handled without setting saw_rfq");
 
 cleanup:
+   MCTF_FINISH();
+}
+
+/* Build a Sync ('S') message. */
+static int
+build_sync_message(char* buffer, int offset)
+{
+   return append_message(buffer, offset, 'S', NULL, 0);
+}
+
+/* Build a Terminate ('X') message. */
+static int
+build_terminate_message(char* buffer, int offset)
+{
+   return append_message(buffer, offset, 'X', NULL, 0);
+}
+
+/* Coalesced Parse + Sync + Terminate in one read must report the exact offset
+ * of Terminate so the transaction pipeline strips it before forwarding. */
+MCTF_TEST(test_message_coalesced_terminate_offset)
+{
+   char buffer[1024];
+   struct pgagroal_message_state state;
+   int off = 0;
+   int expected_x_off;
+   int found_off;
+
+   memset(&state, 0, sizeof(state));
+
+   /* 1. Standalone Terminate at offset 0 */
+   off = build_terminate_message(buffer, 0);
+   found_off = pgagroal_find_terminate_offset(&state, buffer, off);
+   MCTF_ASSERT(found_off == 0, cleanup,
+               "standalone Terminate must be detected at offset 0");
+
+   /* 2. SQL payload containing literal 'X' without Terminate must return -1 */
+   off = build_parse_message(buffer, "", "SELECT 'X'");
+   off = build_sync_message(buffer, off);
+   found_off = pgagroal_find_terminate_offset(&state, buffer, off);
+   MCTF_ASSERT(found_off == -1, cleanup,
+               "literal 'X' inside SQL query payload must not trigger Terminate detection");
+
+   /* 3. Coalesced Parse + Sync + Terminate must return exact Terminate offset */
+   expected_x_off = off;
+   off = build_terminate_message(buffer, off);
+   found_off = pgagroal_find_terminate_offset(&state, buffer, off);
+   MCTF_ASSERT(found_off == expected_x_off, cleanup,
+               "coalesced Terminate must be detected right after Sync");
+
+   /* Forwarding only [0, found_off) leaves parser state clean at message boundary */
+   pgagroal_parse_message(&state, buffer, found_off, NULL, NULL);
+   MCTF_ASSERT(state.header_len == 0 && state.payload_remaining == 0, cleanup,
+               "parsing truncated buffer up to Terminate must leave clean state");
+
+   /* 4. Split Terminate header across two chunks */
+   memset(&state, 0, sizeof(state));
+   found_off = pgagroal_find_terminate_offset(&state, buffer, expected_x_off + 1);
+   MCTF_ASSERT(found_off == expected_x_off, cleanup,
+               "partial Terminate header at end of chunk must be detected at Terminate start");
+   pgagroal_parse_message(&state, buffer, expected_x_off + 1, NULL, NULL);
+
+   found_off = pgagroal_find_terminate_offset(&state, buffer + expected_x_off + 1, off - (expected_x_off + 1));
+   MCTF_ASSERT(found_off == 0, cleanup,
+               "continuation of split Terminate header must be detected at offset 0");
+
+cleanup:
+   MCTF_FINISH();
+}
+
+/* Two coalesced BEGIN (Parse) + Sync + Terminate sequences in one buffer
+ * must detect the first Terminate boundary and leave parser state clean. */
+MCTF_TEST(test_message_double_coalesced_begin_sync_terminate)
+{
+   char buffer[2048];
+   struct pgagroal_message_state state;
+   int off = 0;
+   int first_x_off;
+   int found_off;
+
+   memset(&state, 0, sizeof(state));
+
+   /* First BEGIN + Sync + Terminate */
+   off = build_parse_message(buffer, "", "BEGIN");
+   off = build_sync_message(buffer, off);
+   first_x_off = off;
+   off = build_terminate_message(buffer, off);
+
+   /* Second BEGIN + Sync + Terminate coalesced in the same buffer */
+   off = build_parse_message(buffer + off, "", "BEGIN");
+   off += build_sync_message(buffer + off, 0);
+   off += build_terminate_message(buffer + off, 0);
+
+   found_off = pgagroal_find_terminate_offset(&state, buffer, off);
+   MCTF_ASSERT(found_off == first_x_off, cleanup,
+               "double-coalesced buffer must report the first Terminate offset");
+
+   pgagroal_parse_message(&state, buffer, found_off, NULL, NULL);
+   MCTF_ASSERT(state.header_len == 0 && state.payload_remaining == 0, cleanup,
+               "parsing up to first Terminate must leave clean state");
+
+cleanup:
+   MCTF_FINISH();
+}
+
+static int
+connect_and_startup(const char* host, int port, const char* username, const char* dbname)
+{
+   struct addrinfo hints;
+   struct addrinfo* res = NULL;
+   struct addrinfo* rp = NULL;
+   char port_str[16];
+   int fd = -1;
+   char startup[512];
+   int off = 4;
+   int len;
+
+   memset(&hints, 0, sizeof(hints));
+   hints.ai_family = AF_UNSPEC;
+   hints.ai_socktype = SOCK_STREAM;
+   snprintf(port_str, sizeof(port_str), "%d", port);
+
+   if (getaddrinfo(host, port_str, &hints, &res) != 0)
+   {
+      return -1;
+   }
+
+   for (rp = res; rp != NULL; rp = rp->ai_next)
+   {
+      fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+      if (fd == -1)
+      {
+         continue;
+      }
+      if (connect(fd, rp->ai_addr, rp->ai_addrlen) == 0)
+      {
+         break;
+      }
+      close(fd);
+      fd = -1;
+   }
+   freeaddrinfo(res);
+
+   if (fd == -1)
+   {
+      return -1;
+   }
+
+   /* Protocol 3.0 startup packet */
+   pgagroal_write_int32(startup + off, 196608);
+   off += 4;
+
+   memcpy(startup + off, "user", 5);
+   off += 5;
+   len = (int)strlen(username) + 1;
+   memcpy(startup + off, username, len);
+   off += len;
+
+   memcpy(startup + off, "database", 9);
+   off += 9;
+   len = (int)strlen(dbname) + 1;
+   memcpy(startup + off, dbname, len);
+   off += len;
+
+   startup[off++] = '\0';
+   pgagroal_write_int32(startup, off);
+
+   if (write(fd, startup, off) != off)
+   {
+      close(fd);
+      return -1;
+   }
+
+   /* Read backend frames until ReadyForQuery ('Z') */
+   while (true)
+   {
+      char hdr[5];
+      int read_total = 0;
+      int body_len;
+
+      while (read_total < 5)
+      {
+         ssize_t n = read(fd, hdr + read_total, 5 - read_total);
+         if (n <= 0)
+         {
+            close(fd);
+            return -1;
+         }
+         read_total += (int)n;
+      }
+
+      body_len = pgagroal_read_int32(hdr + 1) - 4;
+      if (body_len < 0 || body_len > 65536)
+      {
+         close(fd);
+         return -1;
+      }
+
+      read_total = 0;
+      while (read_total < body_len)
+      {
+         char discard[1024];
+         int chunk = body_len - read_total;
+         ssize_t n;
+
+         if (chunk > (int)sizeof(discard))
+         {
+            chunk = (int)sizeof(discard);
+         }
+         n = read(fd, discard, chunk);
+         if (n <= 0)
+         {
+            close(fd);
+            return -1;
+         }
+         read_total += (int)n;
+      }
+
+      if (hdr[0] == 'Z')
+      {
+         return fd;
+      }
+      if (hdr[0] == 'E')
+      {
+         close(fd);
+         return -1;
+      }
+   }
+}
+
+/* End-to-end regression test (#1173): send coalesced Parse+Bind+Execute+Sync+Terminate
+ * in a single write and close immediately, then verify pooled connections remain
+ * healthy and serve subsequent queries without errors. */
+MCTF_TEST(test_pgagroal_coalesced_terminate)
+{
+   struct main_configuration* config = (struct main_configuration*)shmem;
+   char buffer[1024];
+   char bind_payload[8];
+   char exec_payload[5];
+   int off = 0;
+   int fd = -1;
+   int ret;
+
+   MCTF_ASSERT(config != NULL, cleanup, "configuration not initialized");
+
+   /* Skip on TLS-only configurations where plaintext startup is rejected */
+   if (config->common.tls)
+   {
+      MCTF_SKIP("skipping plaintext wire test on TLS configuration");
+   }
+
+   fd = connect_and_startup(config->common.host, config->common.port, user, database);
+   MCTF_ASSERT(fd >= 0, cleanup, "failed to complete startup handshake with pgagroal");
+
+   /* Coalesced Parse + Bind + Execute + Sync + Terminate ('X') */
+   off = build_parse_message(buffer, "", "SELECT 1");
+
+   memset(bind_payload, 0, sizeof(bind_payload));
+   off = append_message(buffer, off, 'B', bind_payload, sizeof(bind_payload));
+
+   memset(exec_payload, 0, sizeof(exec_payload));
+   off = append_message(buffer, off, 'E', exec_payload, sizeof(exec_payload));
+
+   off = build_sync_message(buffer, off);
+   off = build_terminate_message(buffer, off);
+
+   ret = (int)write(fd, buffer, off);
+   close(fd);
+   fd = -1;
+   MCTF_ASSERT(ret == off, cleanup, "failed to write coalesced Parse+Bind+Execute+Sync+Terminate");
+
+   /* Subsequent client sessions must reuse the pooled backend cleanly */
+   ret = pgagroal_tsclient_execute_pgbench(user, database, true, 2, 1, 5);
+   MCTF_ASSERT(ret == 0, cleanup, "subsequent pgbench queries failed after coalesced Terminate");
+
+cleanup:
+   if (fd >= 0)
+   {
+      close(fd);
+   }
+   MCTF_FINISH();
+}
+
+/* Regression (#1173): Terminate after Flush (no Sync) must not strand worker/backend */
+MCTF_TEST(test_pgagroal_terminate_after_flush)
+{
+   struct main_configuration* config = (struct main_configuration*)shmem;
+   char buffer[1024];
+   char bind_payload[8];
+   char exec_payload[5];
+   int off = 0;
+   int fd = -1;
+   int ret;
+
+   MCTF_ASSERT(config != NULL, cleanup, "configuration not initialized");
+   if (config->common.tls)
+   {
+      MCTF_SKIP("skipping plaintext wire test on TLS configuration");
+   }
+
+   fd = connect_and_startup(config->common.host, config->common.port, user, database);
+   MCTF_ASSERT(fd >= 0, cleanup, "failed to complete startup handshake with pgagroal");
+
+   off = build_parse_message(buffer, "", "SELECT 1");
+   memset(bind_payload, 0, sizeof(bind_payload));
+   off = append_message(buffer, off, 'B', bind_payload, sizeof(bind_payload));
+   memset(exec_payload, 0, sizeof(exec_payload));
+   off = append_message(buffer, off, 'E', exec_payload, sizeof(exec_payload));
+   off = append_message(buffer, off, 'H', NULL, 0); /* Flush without Sync */
+   off = build_terminate_message(buffer, off);
+
+   ret = (int)write(fd, buffer, off);
+   close(fd);
+   fd = -1;
+   MCTF_ASSERT(ret == off, cleanup, "failed to write Parse+Bind+Execute+Flush+Terminate");
+
+   ret = pgagroal_tsclient_execute_pgbench(user, database, true, 1, 1, 3);
+   MCTF_ASSERT(ret == 0, cleanup, "subsequent query failed after Terminate after Flush");
+
+cleanup:
+   if (fd >= 0)
+   {
+      close(fd);
+   }
+   MCTF_FINISH();
+}
+
+/* Regression (#1173): Terminate during COPY FROM STDIN must release slot for next client */
+MCTF_TEST(test_pgagroal_terminate_during_copy_in)
+{
+   struct main_configuration* config = (struct main_configuration*)shmem;
+   char buffer[512];
+   int off = 0;
+   int fd = -1;
+   int ret;
+
+   MCTF_ASSERT(config != NULL, cleanup, "configuration not initialized");
+   if (config->common.tls)
+   {
+      MCTF_SKIP("skipping plaintext wire test on TLS configuration");
+   }
+
+   fd = connect_and_startup(config->common.host, config->common.port, user, database);
+   MCTF_ASSERT(fd >= 0, cleanup, "failed to complete startup handshake with pgagroal");
+
+   off = build_parse_message(buffer, "", "COPY (SELECT 1) TO STDOUT");
+   off = build_sync_message(buffer, off);
+   off = append_message(buffer, off, 'd', "1\n", 3);
+   off = build_terminate_message(buffer, off);
+
+   ret = (int)write(fd, buffer, off);
+   close(fd);
+   fd = -1;
+   MCTF_ASSERT(ret == off, cleanup, "failed to write COPY+Terminate");
+
+   ret = pgagroal_tsclient_execute_pgbench(user, database, true, 1, 1, 3);
+   MCTF_ASSERT(ret == 0, cleanup, "next client refused/hung after Terminate during COPY");
+
+cleanup:
+   if (fd >= 0)
+   {
+      close(fd);
+   }
    MCTF_FINISH();
 }

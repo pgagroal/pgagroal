@@ -76,6 +76,8 @@ static int deallocate;
 static bool fatal;
 static int fds[MAX_NUMBER_OF_CONNECTIONS];
 static bool saw_x = false;
+static bool saw_flush = false;
+static bool in_copy_in = false;
 static struct io_watcher io_mgt;
 static struct worker_io server_io;
 static bool io_watcher_active = false;
@@ -117,6 +119,9 @@ transaction_start(struct event_loop* loop, struct worker_io* w)
    config = (struct main_configuration*)shmem;
    saw_rfq = false;
    server_busy = false;
+   saw_x = false;
+   saw_flush = false;
+   in_copy_in = false;
 
    slot = -1;
    memcpy(&username[0], config->connections[w->slot].username, MAX_USERNAME_LENGTH);
@@ -189,9 +194,9 @@ transaction_stop(struct event_loop* loop, struct worker_io* w)
          io_watcher_active = false;
       }
       pgagroal_tracking_event_slot(TRACKER_TX_RETURN_CONNECTION_STOP, w->slot);
-      if (server_busy)
+      if (server_busy || in_copy_in || (saw_x && saw_flush))
       {
-         /* The server may still be sending the result, so the connection can't be reused */
+         /* Do not return connection to pool during active COPY, busy response, or Flush-without-Sync */
          pgagroal_kill_connection(slot, w->server_ssl);
          pgagroal_prefill_if_can(true, false);
       }
@@ -240,6 +245,19 @@ transaction_client_message(char kind, char* msg, int msglen __attribute__((unuse
             deallocate = true;
          }
       }
+   }
+
+   if (kind == 'H')
+   {
+      saw_flush = true;
+   }
+   else if (kind == 'S' || kind == 'Q')
+   {
+      saw_flush = false;
+   }
+   else if (kind == 'd' || kind == 'c' || kind == 'f')
+   {
+      in_copy_in = (kind == 'd');
    }
 
    /* The Q and E message tell us the execute of the simple query and the prepared statement */
@@ -305,9 +323,18 @@ transaction_client(struct io_watcher* watcher)
 
    if (likely(status == MESSAGE_STATUS_OK))
    {
+      int terminate_offset;
+
       pgagroal_prometheus_network_sent_add(msg->length);
 
-      if (likely(msg->kind != 'X' || client_message_state.payload_remaining > 0 || client_message_state.header_len > 0))
+      terminate_offset = pgagroal_find_terminate_offset(&client_message_state, msg->data, msg->length);
+      if (terminate_offset >= 0)
+      {
+         saw_x = true;
+         msg->length = terminate_offset;
+      }
+
+      if (msg->length > 0)
       {
          pgagroal_parse_message(&client_message_state,
                                 msg->data,
@@ -334,10 +361,16 @@ transaction_client(struct io_watcher* watcher)
             }
          }
       }
-      else if (msg->kind == 'X')
+      if (saw_x)
       {
-         saw_x = true;
-         pgagroal_event_loop_break();
+         if (!server_busy)
+         {
+            pgagroal_event_loop_break();
+         }
+         else
+         {
+            pgagroal_io_stop(watcher);
+         }
       }
    }
    else if (status == MESSAGE_STATUS_ZERO)
@@ -360,6 +393,17 @@ client_done:
    if (saw_x)
    {
       exit_code = WORKER_SUCCESS;
+      if (server_busy && !saw_flush && !in_copy_in)
+      {
+         pgagroal_io_stop(watcher);
+         return;
+      }
+
+      if (io_watcher_active)
+      {
+         pgagroal_io_stop(&server_io.io);
+         io_watcher_active = false;
+      }
    }
    else
    {
@@ -441,14 +485,15 @@ transaction_server(struct io_watcher* watcher)
                              &pipeline_server_state);
 
       /* The server is done when the chunk ends with a complete ReadyForQuery */
-      if (last_server_kind == 'Z' && server_message_state.header_len == 0)
+      if (last_server_kind == 'Z' && server_message_state.header_len == 0 && server_message_state.payload_remaining == 0)
       {
          server_busy = false;
+         in_copy_in = false;
       }
 
       status = pgagroal_send_message(watcher, msg);
 
-      if (unlikely(status != MESSAGE_STATUS_OK))
+      if (unlikely(status != MESSAGE_STATUS_OK) && !saw_x)
       {
          goto client_error;
       }
@@ -489,7 +534,7 @@ transaction_server(struct io_watcher* watcher)
                         /* SERVER_RESET_QUERY_BEHAVIOR_ON_FAILURE_DISCARD and _TRY both kill the
                          * connection; any unrecognised future value also falls here safely. */
                         pgagroal_tracking_event_slot(TRACKER_TX_RETURN_CONNECTION, slot);
-                        pgagroal_kill_connection(slot, wi->server_ssl);
+                        pgagroal_kill_connection(slot, wi != NULL ? wi->server_ssl : NULL);
                         slot = -1;
                         goto return_error;
                   }
@@ -514,6 +559,12 @@ transaction_server(struct io_watcher* watcher)
             }
 
             slot = -1;
+
+            if (saw_x)
+            {
+               exit_code = WORKER_SUCCESS;
+               pgagroal_event_loop_break();
+            }
          }
          else
          {
@@ -521,6 +572,51 @@ transaction_server(struct io_watcher* watcher)
             pgagroal_event_loop_break();
          }
       }
+      else if (saw_rfq && saw_x)
+      {
+         if (io_watcher_active)
+         {
+            pgagroal_io_stop(&server_io.io);
+            io_watcher_active = false;
+         }
+
+         if (slot != -1)
+         {
+            pgagroal_kill_connection(slot, wi->server_ssl);
+            slot = -1;
+         }
+
+         exit_code = fatal ? WORKER_SERVER_FATAL : WORKER_SUCCESS;
+         pgagroal_event_loop_break();
+      }
+      else if (saw_x && !server_busy)
+      {
+         if (io_watcher_active)
+         {
+            pgagroal_io_stop(&server_io.io);
+            io_watcher_active = false;
+         }
+
+         if (slot != -1)
+         {
+            pgagroal_kill_connection(slot, wi->server_ssl);
+            slot = -1;
+         }
+
+         exit_code = fatal ? WORKER_SERVER_FATAL : WORKER_SUCCESS;
+         pgagroal_event_loop_break();
+      }
+   }
+   else if (saw_x && !io_watcher_active)
+   {
+      if (slot != -1)
+      {
+         pgagroal_kill_connection(slot, wi->server_ssl);
+         slot = -1;
+      }
+
+      exit_code = fatal ? WORKER_SERVER_FATAL : WORKER_SUCCESS;
+      pgagroal_event_loop_break();
    }
    else if (status == MESSAGE_STATUS_ZERO)
    {
@@ -550,6 +646,22 @@ server_done:
                       wi->slot, config->connections[wi->slot].database, config->connections[wi->slot].username,
                       strerror(errno), wi->server_fd, status);
    errno = 0;
+   if (saw_x)
+   {
+      if (io_watcher_active)
+      {
+         pgagroal_io_stop(&server_io.io);
+         io_watcher_active = false;
+      }
+
+      if (slot != -1)
+      {
+         pgagroal_kill_connection(slot, wi->server_ssl);
+         slot = -1;
+      }
+
+      exit_code = fatal ? WORKER_SERVER_FATAL : WORKER_SUCCESS;
+   }
 
    pgagroal_event_loop_break();
    return;

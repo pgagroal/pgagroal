@@ -201,6 +201,20 @@ pgagroal_parse_message(struct pgagroal_message_state* state,
                        pgagroal_message_callback callback, void* arg);
 
 /**
+ * Scan a client protocol chunk using a copy of `state` to find the byte offset
+ * where a Terminate ('X') message begins, including when 'X' is coalesced after
+ * pipelined messages or when its 5-byte header is split across reads.
+ * @param state Current parser state before parsing `data` (not modified)
+ * @param data The buffer holding the received client bytes
+ * @param length The number of received bytes
+ * @return Byte offset in [0, length) where Terminate begins if found, or -1 if no Terminate starts in this chunk
+ */
+int
+pgagroal_find_terminate_offset(const struct pgagroal_message_state* state,
+                               const char* data,
+                               int length);
+
+/**
  * Caller-supplied context passed to pgagroal_pipeline_server_rfq via the
  * pgagroal_parse_message arg parameter. in_tx is required and must not be
  * NULL; saw_rfq and fatal are optional and may be NULL when the caller does
