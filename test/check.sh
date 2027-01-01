@@ -84,7 +84,12 @@ detect_container_engine() {
   if command -v podman &> /dev/null; then
     CONTAINER_ENGINE="podman"
   elif command -v docker &> /dev/null; then
-    CONTAINER_ENGINE="$SUDO docker"
+    # Skip sudo if Docker is already reachable without it
+    if docker info &> /dev/null; then
+      CONTAINER_ENGINE="docker"
+    else
+      CONTAINER_ENGINE="$SUDO docker"
+    fi
   else
     echo "Neither Docker nor Podman is installed. Please install one to proceed."
     exit 1
