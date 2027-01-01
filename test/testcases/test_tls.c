@@ -549,6 +549,31 @@ cleanup:
    MCTF_FINISH();
 }
 
+// A record carrying the largest allowed plaintext, 16384 bytes, round trips
+MCTF_TEST(test_pgagroal_tls_record_full_size)
+{
+   unsigned char secret[32];
+   struct tls_record snd, rcv;
+   static unsigned char rec[PGAGROAL_TLS_RECORD_MAX];
+   static unsigned char pt[16384];
+   static unsigned char out[16384];
+   size_t rlen = 0;
+   size_t plen = 0;
+
+   RAND_bytes(secret, sizeof(secret));
+   RAND_bytes(pt, sizeof(pt));
+   record_mk_pair(&snd, &rcv, PGAGROAL_TLS_AEAD_AES_128_GCM, secret, 32);
+
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_record_seal(&snd, pt, sizeof(pt), rec, sizeof(rec), &rlen),
+                      PGAGROAL_TLS_OK, cleanup, "seal a full record");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_record_open(&rcv, rec, rlen, out, sizeof(out), &plen),
+                      PGAGROAL_TLS_OK, cleanup, "open a full record");
+   MCTF_ASSERT(plen == sizeof(pt) && memcmp(out, pt, sizeof(pt)) == 0, cleanup, "full record round trip");
+
+cleanup:
+   MCTF_FINISH();
+}
+
 // Export/import preserves the sequence state so the stream continues across a move
 MCTF_TEST(test_pgagroal_tls_record_serialize)
 {

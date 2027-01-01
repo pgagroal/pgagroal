@@ -1220,7 +1220,7 @@ pgagroal_tls_record_seal(struct tls_record* record, const unsigned char* plainte
    size_t key_len;
    const char* hash;
    unsigned char nonce[12];
-   unsigned char inner[16384];
+   unsigned char inner[16384 + 1]; /* a full record, and its content type */
    size_t inner_len;
    size_t record_len;
 
@@ -1281,7 +1281,7 @@ pgagroal_tls_record_open(struct tls_record* record, const unsigned char* rec, si
    size_t key_len;
    const char* hash;
    unsigned char nonce[12];
-   unsigned char inner[16384];
+   unsigned char inner[16384 + 1]; /* a full record, and its content type */
    int inner_len = 0;
    size_t body_len;
    size_t ct_len;
