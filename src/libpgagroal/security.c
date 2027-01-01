@@ -33,6 +33,7 @@
 #include <memory.h>
 #include <message.h>
 #include <network.h>
+#include <pipeline.h>
 #include <pool.h>
 #include <prometheus.h>
 #include <security.h>
@@ -186,8 +187,38 @@ pgagroal_authenticate(int client_fd, char* address, int* slot, SSL** client_ssl,
    {
       pgagroal_log_debug("Cancel request from client: %d", client_fd);
 
-      /* We need to find the server for the connection */
-      if (pgagroal_get_primary(&server))
+      if (config->pipeline == PIPELINE_TRANSACTION)
+      {
+         int target_slot = -1;
+         int32_t req_pid = 0;
+         int32_t req_secret = 0;
+         int32_t real_pid = 0;
+         int32_t real_secret = 0;
+         signed char target_server = -1;
+
+         if (msg->length < 16)
+         {
+            pgagroal_log_debug("Truncated cancel request from client: %d", client_fd);
+            pgagroal_clear_message(msg);
+            return AUTH_BAD_PASSWORD;
+         }
+
+         req_pid = pgagroal_read_int32(msg->data + 8);
+         req_secret = pgagroal_read_int32(msg->data + 12);
+
+         if (pgagroal_tx_cancel_lookup(req_pid, req_secret, &target_slot,
+                                       &real_pid, &real_secret, &target_server))
+         {
+            pgagroal_log_debug("Ignoring cancel request for unbound or unknown virtual pid=%d", req_pid);
+            pgagroal_clear_message(msg);
+            return AUTH_BAD_PASSWORD;
+         }
+
+         server = target_server;
+         pgagroal_write_int32(msg->data + 8, real_pid);
+         pgagroal_write_int32(msg->data + 12, real_secret);
+      }
+      else if (pgagroal_get_primary(&server))
       {
          pgagroal_log_error("pgagroal: No valid server available");
          pgagroal_write_connection_refused(NULL, client_fd);
@@ -2395,6 +2426,7 @@ client_ok(SSL* c_ssl, int client_fd, int slot)
    char* data;
    struct message msg;
    struct main_configuration* config;
+   int cancel_idx = -1;
 
    data = NULL;
    memset(&msg, 0, sizeof(msg));
@@ -2436,6 +2468,44 @@ client_ok(SSL* c_ssl, int client_fd, int slot)
       goto error;
    }
 
+   if (config->pipeline == PIPELINE_TRANSACTION)
+   {
+      int32_t vpid = 0;
+      int32_t vsecret = 0;
+      bool found_k = false;
+
+      if (pgagroal_tx_cancel_alloc(&vpid, &vsecret, &cancel_idx))
+      {
+         goto error;
+      }
+
+      size_t off = 0;
+      while (off + 5 <= size)
+      {
+         char kind = data[off];
+         int32_t mlen = pgagroal_read_int32(data + off + 1);
+         if (mlen < 4 || off + 1 + (size_t)mlen > size)
+         {
+            break;
+         }
+         if (kind == 'K' && mlen == 12)
+         {
+            pgagroal_write_int32(data + off + 5, vpid);
+            pgagroal_write_int32(data + off + 9, vsecret);
+            pgagroal_tx_cancel_set_idx(cancel_idx);
+            found_k = true;
+            break;
+         }
+         off += 1 + (size_t)mlen;
+      }
+
+      if (!found_k)
+      {
+         pgagroal_tx_cancel_free(cancel_idx);
+         cancel_idx = -1;
+      }
+   }
+
    msg.kind = 'R';
    msg.length = size;
    msg.data = data;
@@ -2451,6 +2521,12 @@ client_ok(SSL* c_ssl, int client_fd, int slot)
    return 0;
 
 error:
+
+   if (cancel_idx >= 0)
+   {
+      pgagroal_tx_cancel_free(cancel_idx);
+      pgagroal_tx_cancel_set_idx(-1);
+   }
 
    free(data);
 

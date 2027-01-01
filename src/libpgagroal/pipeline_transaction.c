@@ -47,6 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <openssl/rand.h>
 #include <netinet/in.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -65,6 +66,7 @@ static void accept_cb(struct io_watcher* watcher);
 static void transaction_server_message(char kind, char* msg, int msglen, void* arg);
 
 static int slot;
+static int cancel_idx = -1;
 static char username[MAX_USERNAME_LENGTH];
 static char database[MAX_DATABASE_LENGTH];
 static char appname[MAX_APPLICATION_NAME];
@@ -101,9 +103,212 @@ transaction_pipeline(void)
    return pipeline;
 }
 
-static int
-transaction_initialize(void* shmem __attribute__((unused)), void** pipeline_shmem __attribute__((unused)), size_t* pipeline_shmem_size __attribute__((unused)))
+static void
+cancel_table_lock(struct cancel_table* table)
 {
+   signed char isfree;
+
+   for (;;)
+   {
+      isfree = STATE_FREE;
+      if (atomic_compare_exchange_strong(&table->lock, &isfree, STATE_IN_USE))
+      {
+         return;
+      }
+      SLEEP(1000L);
+   }
+}
+
+static void
+cancel_table_unlock(struct cancel_table* table)
+{
+   atomic_store(&table->lock, STATE_FREE);
+}
+
+void
+pgagroal_tx_cancel_set_idx(int idx)
+{
+   cancel_idx = idx;
+}
+
+void
+pgagroal_tx_cancel_free_current(void)
+{
+   if (cancel_idx >= 0)
+   {
+      pgagroal_tx_cancel_free(cancel_idx);
+      cancel_idx = -1;
+   }
+}
+
+int
+pgagroal_tx_cancel_alloc(int32_t* virtual_pid, int32_t* virtual_secret, int* idx)
+{
+   struct cancel_table* table = (struct cancel_table*)pipeline_shmem;
+   int32_t secret = 0;
+
+   if (table == NULL)
+   {
+      return 1;
+   }
+
+   if (RAND_bytes((unsigned char*)&secret, sizeof(secret)) != 1)
+   {
+      return 1;
+   }
+   if (secret == 0)
+   {
+      secret = 1;
+   }
+
+   cancel_table_lock(table);
+   for (int i = 0; i < MAX_CANCEL_ENTRIES; i++)
+   {
+      if (!table->entries[i].active)
+      {
+         int32_t pid = table->next_pid++;
+         if (pid <= 0)
+         {
+            pid = 1;
+            table->next_pid = 2;
+         }
+         table->entries[i].active = true;
+         table->entries[i].virtual_pid = pid;
+         table->entries[i].virtual_secret = secret;
+         table->entries[i].slot = -1;
+         table->entries[i].generation = 0;
+         cancel_table_unlock(table);
+
+         *virtual_pid = pid;
+         *virtual_secret = secret;
+         *idx = i;
+         return 0;
+      }
+   }
+   cancel_table_unlock(table);
+
+   pgagroal_log_warn("pgagroal: virtual cancel table full (%d entries)", MAX_CANCEL_ENTRIES);
+   return 1;
+}
+
+void
+pgagroal_tx_cancel_bind(int idx, int slot_id, long long generation)
+{
+   struct cancel_table* table = (struct cancel_table*)pipeline_shmem;
+
+   if (table == NULL || idx < 0 || idx >= MAX_CANCEL_ENTRIES)
+   {
+      return;
+   }
+
+   cancel_table_lock(table);
+   if (table->entries[idx].active)
+   {
+      table->entries[idx].slot = slot_id;
+      table->entries[idx].generation = generation;
+   }
+   cancel_table_unlock(table);
+}
+
+void
+pgagroal_tx_cancel_unbind(int idx)
+{
+   struct cancel_table* table = (struct cancel_table*)pipeline_shmem;
+
+   if (table == NULL || idx < 0 || idx >= MAX_CANCEL_ENTRIES)
+   {
+      return;
+   }
+
+   cancel_table_lock(table);
+   if (table->entries[idx].active)
+   {
+      table->entries[idx].slot = -1;
+      table->entries[idx].generation = 0;
+   }
+   cancel_table_unlock(table);
+}
+
+void
+pgagroal_tx_cancel_free(int idx)
+{
+   struct cancel_table* table = (struct cancel_table*)pipeline_shmem;
+
+   if (table == NULL || idx < 0 || idx >= MAX_CANCEL_ENTRIES)
+   {
+      return;
+   }
+
+   cancel_table_lock(table);
+   table->entries[idx].active = false;
+   table->entries[idx].virtual_pid = 0;
+   table->entries[idx].virtual_secret = 0;
+   table->entries[idx].slot = -1;
+   table->entries[idx].generation = 0;
+   cancel_table_unlock(table);
+}
+
+int
+pgagroal_tx_cancel_lookup(int32_t virtual_pid, int32_t virtual_secret,
+                          int* slot_id, int32_t* backend_pid, int32_t* backend_secret,
+                          signed char* server)
+{
+   struct cancel_table* table = (struct cancel_table*)pipeline_shmem;
+   struct main_configuration* config = (struct main_configuration*)shmem;
+
+   if (table == NULL || config == NULL)
+   {
+      return 1;
+   }
+
+   cancel_table_lock(table);
+   for (int i = 0; i < MAX_CANCEL_ENTRIES; i++)
+   {
+      struct cancel_entry* e = &table->entries[i];
+      if (e->active && e->virtual_pid == virtual_pid && e->virtual_secret == virtual_secret)
+      {
+         int s = e->slot;
+         long long g = e->generation;
+         if (s >= 0 && atomic_load(&config->states[s]) == STATE_IN_USE && atomic_load(&config->connections[s].generation) == g)
+         {
+            *slot_id = s;
+            *backend_pid = config->connections[s].backend_pid;
+            *backend_secret = config->connections[s].backend_secret;
+            *server = config->connections[s].server;
+            cancel_table_unlock(table);
+            return 0;
+         }
+         break;
+      }
+   }
+   cancel_table_unlock(table);
+   return 1;
+}
+
+static int
+transaction_initialize(void* shmem_ptr, void** tx_pipeline_shmem, size_t* tx_pipeline_shmem_size)
+{
+   void* tx_shmem = NULL;
+   size_t tx_shmem_size = sizeof(struct cancel_table);
+   struct cancel_table* table = NULL;
+   struct main_configuration* config = (struct main_configuration*)shmem_ptr;
+
+   *tx_pipeline_shmem = NULL;
+   *tx_pipeline_shmem_size = 0;
+
+   if (pgagroal_create_shared_memory(tx_shmem_size, config->common.hugepage, &tx_shmem))
+   {
+      return 1;
+   }
+
+   memset(tx_shmem, 0, tx_shmem_size);
+   table = (struct cancel_table*)tx_shmem;
+   atomic_init(&table->lock, STATE_FREE);
+   table->next_pid = 1;
+
+   *tx_pipeline_shmem = tx_shmem;
+   *tx_pipeline_shmem_size = tx_shmem_size;
+
    return 0;
 }
 
@@ -192,22 +397,31 @@ transaction_stop(struct event_loop* loop, struct worker_io* w)
       if (server_busy)
       {
          /* The server may still be sending the result, so the connection can't be reused */
+         pgagroal_tx_cancel_unbind(cancel_idx);
          pgagroal_kill_connection(slot, w->server_ssl);
          pgagroal_prefill_if_can(true, false);
       }
       else
       {
+         pgagroal_tx_cancel_unbind(cancel_idx);
          pgagroal_return_connection(slot, w->server_ssl, true);
       }
       slot = -1;
    }
 
    shutdown_mgt(loop);
+
+   pgagroal_tx_cancel_free(cancel_idx);
+   cancel_idx = -1;
 }
 
 static void
-transaction_destroy(void* pipeline_shmem __attribute__((unused)), size_t pipeline_shmem_size __attribute__((unused)))
+transaction_destroy(void* tx_pipeline_shmem, size_t tx_pipeline_shmem_size)
 {
+   if (tx_pipeline_shmem != NULL)
+   {
+      pgagroal_destroy_shared_memory(tx_pipeline_shmem, tx_pipeline_shmem_size);
+   }
 }
 
 static void
@@ -277,6 +491,8 @@ transaction_client(struct io_watcher* watcher)
 
       memset(&server_message_state, 0, sizeof(server_message_state));
       server_busy = false;
+
+      pgagroal_tx_cancel_bind(cancel_idx, slot, atomic_load(&config->connections[slot].generation));
 
       /* pgagroal_get_connection() made connections[slot].fd ours */
       wi->server_fd = config->connections[slot].fd;
@@ -489,6 +705,7 @@ transaction_server(struct io_watcher* watcher)
                         /* SERVER_RESET_QUERY_BEHAVIOR_ON_FAILURE_DISCARD and _TRY both kill the
                          * connection; any unrecognised future value also falls here safely. */
                         pgagroal_tracking_event_slot(TRACKER_TX_RETURN_CONNECTION, slot);
+                        pgagroal_tx_cancel_unbind(cancel_idx);
                         pgagroal_kill_connection(slot, wi->server_ssl);
                         slot = -1;
                         goto return_error;
@@ -508,6 +725,7 @@ transaction_server(struct io_watcher* watcher)
             }
 
             pgagroal_tracking_event_slot(TRACKER_TX_RETURN_CONNECTION, slot);
+            pgagroal_tx_cancel_unbind(cancel_idx);
             if (pgagroal_return_connection(slot, wi->server_ssl, true))
             {
                goto return_error;

@@ -36,6 +36,9 @@ extern "C" {
 #include <ev.h>
 #include <worker.h>
 
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 #define PIPELINE_AUTO        -1
@@ -81,6 +84,47 @@ struct pipeline session_pipeline(void);
  * @return The structure
  */
 struct pipeline transaction_pipeline(void);
+
+#define MAX_CANCEL_ENTRIES 4096
+
+struct cancel_entry
+{
+   bool active;
+   int32_t virtual_pid;
+   int32_t virtual_secret;
+   int slot;
+   long long generation;
+};
+
+struct cancel_table
+{
+   atomic_schar lock;
+   int32_t next_pid;
+   struct cancel_entry entries[MAX_CANCEL_ENTRIES];
+};
+
+int
+pgagroal_tx_cancel_alloc(int32_t *virtual_pid, int32_t *virtual_secret, int *idx);
+
+void
+pgagroal_tx_cancel_set_idx(int idx);
+
+void
+pgagroal_tx_cancel_bind(int idx, int slot, long long generation);
+
+void
+pgagroal_tx_cancel_unbind(int idx);
+
+void
+pgagroal_tx_cancel_free(int idx);
+
+void
+pgagroal_tx_cancel_free_current(void);
+
+int
+pgagroal_tx_cancel_lookup(int32_t virtual_pid, int32_t virtual_secret,
+                          int *slot, int32_t *backend_pid, int32_t *backend_secret,
+                          signed char *server);
 
 #ifdef __cplusplus
 }
