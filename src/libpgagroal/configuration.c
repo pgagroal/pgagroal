@@ -1299,6 +1299,13 @@ pgagroal_read_hba_configuration(void* shm, char* filename)
 
       if (!is_empty_string(line) && !is_comment_line(line))
       {
+         if (index >= NUMBER_OF_HBAS)
+         {
+            warnx("Too many HBA entries (max is %d)\n", NUMBER_OF_HBAS);
+            fclose(file);
+            return PGAGROAL_CONFIGURATION_STATUS_FILE_TOO_BIG;
+         }
+
          extract_hba(line, &type, &database, &username, &address, &method);
 
          if (pgagroal_apply_hba_configuration(&config->hbas[index], PGAGROAL_HBA_ENTRY_TYPE, type) == 0 && pgagroal_apply_hba_configuration(&config->hbas[index], PGAGROAL_HBA_ENTRY_DATABASE, database) == 0 && pgagroal_apply_hba_configuration(&config->hbas[index], PGAGROAL_HBA_ENTRY_USERNAME, username) == 0 && pgagroal_apply_hba_configuration(&config->hbas[index], PGAGROAL_HBA_ENTRY_ADDRESS, address) == 0 && pgagroal_apply_hba_configuration(&config->hbas[index], PGAGROAL_HBA_ENTRY_METHOD, method) == 0)
@@ -1306,13 +1313,6 @@ pgagroal_read_hba_configuration(void* shm, char* filename)
             // ok, this configuration has been applied
             config->hbas[index].lineno = lineno;
             index++;
-
-            if (index >= NUMBER_OF_HBAS)
-            {
-               warnx("Too many HBA entries (max is %d)\n", NUMBER_OF_HBAS);
-               fclose(file);
-               return PGAGROAL_CONFIGURATION_STATUS_FILE_TOO_BIG;
-            }
          }
          else
          {
@@ -1476,6 +1476,13 @@ pgagroal_read_limit_configuration(void* shm, char* filename)
 
       if (!is_empty_string(line) && !is_comment_line(line))
       {
+         if (index >= NUMBER_OF_LIMITS)
+         {
+            warnx("Too many LIMIT entries (max is %d)\n", NUMBER_OF_LIMITS);
+            fclose(file);
+            return PGAGROAL_CONFIGURATION_STATUS_FILE_TOO_BIG;
+         }
+
          initial_size = 0;
          min_size = 0;
          aliases_count = 0;
@@ -1524,13 +1531,6 @@ pgagroal_read_limit_configuration(void* shm, char* filename)
                atomic_init(&config->limits[index].backend_connections, 0);
 
                index++;
-
-               if (index >= NUMBER_OF_LIMITS)
-               {
-                  warnx("Too many LIMIT entries (max is %d)\n", NUMBER_OF_LIMITS);
-                  fclose(file);
-                  return PGAGROAL_CONFIGURATION_STATUS_FILE_TOO_BIG;
-               }
             }
             else
             {

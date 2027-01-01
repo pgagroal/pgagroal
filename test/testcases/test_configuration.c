@@ -1229,3 +1229,122 @@ cleanup:
    free(config);
    MCTF_FINISH();
 }
+
+MCTF_TEST(test_configuration_max_hba_and_limit_entries)
+{
+   char hba_exact[] = "/tmp/pgagroal_hba_exact_XXXXXX";
+   char hba_over[] = "/tmp/pgagroal_hba_over_XXXXXX";
+   char limit_exact[] = "/tmp/pgagroal_limit_exact_XXXXXX";
+   char limit_over[] = "/tmp/pgagroal_limit_over_XXXXXX";
+   struct main_configuration* config = NULL;
+   FILE* file = NULL;
+   int fd = -1;
+   bool unlink_hba_exact = false;
+   bool unlink_hba_over = false;
+   bool unlink_limit_exact = false;
+   bool unlink_limit_over = false;
+
+   config = calloc(1, sizeof(struct main_configuration));
+   MCTF_ASSERT_PTR_NONNULL(config, cleanup, "calloc failed for main_configuration");
+   pgagroal_init_configuration(config);
+   config->max_connections = 100;
+
+   /* Exact NUMBER_OF_HBAS (64) entries should succeed */
+   fd = mkstemp(hba_exact);
+   MCTF_ASSERT(fd != -1, cleanup, "mkstemp failed for hba_exact");
+   unlink_hba_exact = true;
+   file = fdopen(fd, "w");
+   MCTF_ASSERT_PTR_NONNULL(file, cleanup, "fdopen failed for hba_exact");
+   fd = -1;
+   for (int i = 0; i < NUMBER_OF_HBAS; i++)
+   {
+      fprintf(file, "host all all all trust\n");
+   }
+   fclose(file);
+   file = NULL;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_read_hba_configuration(config, hba_exact), PGAGROAL_CONFIGURATION_STATUS_OK,
+                      cleanup, "exact NUMBER_OF_HBAS entries should succeed");
+   MCTF_ASSERT_INT_EQ(config->number_of_hbas, NUMBER_OF_HBAS, cleanup, "number_of_hbas should equal NUMBER_OF_HBAS");
+
+   /* NUMBER_OF_HBAS + 1 entries should fail cleanly without leaking */
+   fd = mkstemp(hba_over);
+   MCTF_ASSERT(fd != -1, cleanup, "mkstemp failed for hba_over");
+   unlink_hba_over = true;
+   file = fdopen(fd, "w");
+   MCTF_ASSERT_PTR_NONNULL(file, cleanup, "fdopen failed for hba_over");
+   fd = -1;
+   for (int i = 0; i < NUMBER_OF_HBAS + 1; i++)
+   {
+      fprintf(file, "host all all all trust\n");
+   }
+   fclose(file);
+   file = NULL;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_read_hba_configuration(config, hba_over), PGAGROAL_CONFIGURATION_STATUS_FILE_TOO_BIG,
+                      cleanup, "exceeding NUMBER_OF_HBAS entries must return FILE_TOO_BIG");
+
+   /* Exact NUMBER_OF_LIMITS (64) entries should succeed */
+   fd = mkstemp(limit_exact);
+   MCTF_ASSERT(fd != -1, cleanup, "mkstemp failed for limit_exact");
+   unlink_limit_exact = true;
+   file = fdopen(fd, "w");
+   MCTF_ASSERT_PTR_NONNULL(file, cleanup, "fdopen failed for limit_exact");
+   fd = -1;
+   for (int i = 0; i < NUMBER_OF_LIMITS; i++)
+   {
+      fprintf(file, "db%d user%d 1 0 0\n", i, i);
+   }
+   fclose(file);
+   file = NULL;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_read_limit_configuration(config, limit_exact), PGAGROAL_CONFIGURATION_STATUS_OK,
+                      cleanup, "exact NUMBER_OF_LIMITS entries should succeed");
+   MCTF_ASSERT_INT_EQ(config->number_of_limits, NUMBER_OF_LIMITS, cleanup,
+                      "number_of_limits should equal NUMBER_OF_LIMITS");
+
+   /* NUMBER_OF_LIMITS + 1 entries should fail cleanly without leaking */
+   fd = mkstemp(limit_over);
+   MCTF_ASSERT(fd != -1, cleanup, "mkstemp failed for limit_over");
+   unlink_limit_over = true;
+   file = fdopen(fd, "w");
+   MCTF_ASSERT_PTR_NONNULL(file, cleanup, "fdopen failed for limit_over");
+   fd = -1;
+   for (int i = 0; i < NUMBER_OF_LIMITS + 1; i++)
+   {
+      fprintf(file, "db%d user%d 1 0 0\n", i, i);
+   }
+   fclose(file);
+   file = NULL;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_read_limit_configuration(config, limit_over), PGAGROAL_CONFIGURATION_STATUS_FILE_TOO_BIG,
+                      cleanup, "exceeding NUMBER_OF_LIMITS entries must return FILE_TOO_BIG");
+
+cleanup:
+   if (file != NULL)
+   {
+      fclose(file);
+   }
+   else if (fd != -1)
+   {
+      close(fd);
+   }
+   if (unlink_hba_exact)
+   {
+      unlink(hba_exact);
+   }
+   if (unlink_hba_over)
+   {
+      unlink(hba_over);
+   }
+   if (unlink_limit_exact)
+   {
+      unlink(limit_exact);
+   }
+   if (unlink_limit_over)
+   {
+      unlink(limit_over);
+   }
+   free(config);
+   MCTF_FINISH();
+}
