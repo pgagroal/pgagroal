@@ -687,7 +687,7 @@ username:
       number_of_users++;
    }
 
-   if (number_of_users > NUMBER_OF_USERS)
+   if (number_of_users >= NUMBER_OF_USERS)
    {
       warnx("Too many users");
       goto error;
