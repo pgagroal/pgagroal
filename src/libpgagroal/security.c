@@ -338,7 +338,21 @@ pgagroal_authenticate(int client_fd, char* address, int* slot, SSL** client_ssl,
 
       /* Extract parameters: username / database */
       pgagroal_log_trace("authenticate: username/database (%d)", client_fd);
-      pgagroal_extract_username_database(request_msg, &username, &database, &appname);
+      if (pgagroal_extract_username_database(request_msg, &username, &database, &appname))
+      {
+         pgagroal_log_debug("authenticate: invalid startup message (%d)", client_fd);
+         pgagroal_write_connection_refused(c_ssl, client_fd);
+         pgagroal_write_empty(c_ssl, client_fd);
+         goto bad_password;
+      }
+
+      if (username == NULL || strlen(username) == 0)
+      {
+         pgagroal_log_debug("authenticate: missing username (%d)", client_fd);
+         pgagroal_write_connection_refused(c_ssl, client_fd);
+         pgagroal_write_empty(c_ssl, client_fd);
+         goto bad_password;
+      }
 
       /* TLS scenario */
       if (is_tls_user(username, database) && c_ssl == NULL)
@@ -770,7 +784,21 @@ pgagroal_remote_management_auth(int client_fd, char* address, SSL** client_ssl)
 
       /* Extract parameters: username / database */
       pgagroal_log_trace("remote_management_auth: username/database (%d)", client_fd);
-      pgagroal_extract_username_database(request_msg, &username, &database, &appname);
+      if (pgagroal_extract_username_database(request_msg, &username, &database, &appname))
+      {
+         pgagroal_log_debug("remote_management_auth: invalid startup message (%d)", client_fd);
+         pgagroal_write_connection_refused(c_ssl, client_fd);
+         pgagroal_write_empty(c_ssl, client_fd);
+         goto bad_password;
+      }
+
+      if (username == NULL || strlen(username) == 0)
+      {
+         pgagroal_log_debug("remote_management_auth: missing username (%d)", client_fd);
+         pgagroal_write_connection_refused(c_ssl, client_fd);
+         pgagroal_write_empty(c_ssl, client_fd);
+         goto bad_password;
+      }
 
       /* Must be admin database */
       if (!pgagroal_strcmp("admin", database))
@@ -1684,7 +1712,10 @@ use_unpooled_connection(struct message* request_msg, SSL* c_ssl, int client_fd, 
    pgagroal_log_trace("authenticate: client auth request (%d)", client_fd);
 
    // Extract username, database, and appname from request message
-   pgagroal_extract_username_database(request_msg, &client_username, &client_database, &client_appname);
+   if (pgagroal_extract_username_database(request_msg, &client_username, &client_database, &client_appname))
+   {
+      goto error;
+   }
 
    // Resolve database alias to real database name
    real_database = resolve_database_alias(client_username, client_database);

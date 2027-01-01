@@ -675,3 +675,112 @@ cleanup:
    free(out);
    MCTF_FINISH();
 }
+
+MCTF_TEST(test_utils_extract_username_database)
+{
+   struct message* msg = NULL;
+   struct message raw_msg;
+   char* username = NULL;
+   char* database = NULL;
+   char* appname = NULL;
+
+   /* Case 1: database value equals "user" with subsequent parameters */
+   MCTF_ASSERT_INT_EQ(pgagroal_create_startup_message("alice", "user", &msg), MESSAGE_STATUS_OK, cleanup,
+                      "create_startup_message failed");
+   MCTF_ASSERT_INT_EQ(pgagroal_extract_username_database(msg, &username, &database, &appname), 0, cleanup,
+                      "extract_username_database failed");
+   MCTF_ASSERT_PTR_NONNULL(username, cleanup, "username should not be NULL");
+   MCTF_ASSERT_STR_EQ(username, "alice", cleanup, "username mismatch when database is 'user'");
+   MCTF_ASSERT_PTR_NONNULL(database, cleanup, "database should not be NULL");
+   MCTF_ASSERT_STR_EQ(database, "user", cleanup, "database mismatch");
+
+   free(username);
+   free(database);
+   free(appname);
+   username = NULL;
+   database = NULL;
+   appname = NULL;
+   pgagroal_free_message(msg);
+   msg = NULL;
+
+   /* Case 2: final parameter value equals "user" (must not read array[counter] out of bounds) */
+   static char last_val_user[] = "\0\0\0\0\x00\x03\x00\x00"
+                                 "user\0alice\0database\0mydb\0application_name\0user\0";
+   memset(&raw_msg, 0, sizeof(raw_msg));
+   raw_msg.data = last_val_user;
+   raw_msg.length = sizeof(last_val_user);
+   MCTF_ASSERT_INT_EQ(pgagroal_extract_username_database(&raw_msg, &username, &database, &appname), 0, cleanup,
+                      "extract_username_database failed on trailing 'user' value");
+   MCTF_ASSERT_STR_EQ(username, "alice", cleanup, "username mismatch");
+   MCTF_ASSERT_STR_EQ(database, "mydb", cleanup, "database mismatch");
+   MCTF_ASSERT_STR_EQ(appname, "user", cleanup, "appname mismatch");
+
+   free(username);
+   free(database);
+   free(appname);
+   username = NULL;
+   database = NULL;
+   appname = NULL;
+
+   /* Case 3: missing "user" and "database" must not dereference NULL in strdup */
+   static char no_user[] = "\0\0\0\0\x00\x03\x00\x00"
+                           "application_name\0psql\0";
+   raw_msg.data = no_user;
+   raw_msg.length = sizeof(no_user);
+   MCTF_ASSERT_INT_EQ(pgagroal_extract_username_database(&raw_msg, &username, &database, &appname), 0, cleanup,
+                      "extract_username_database failed when user is omitted");
+   MCTF_ASSERT_PTR_NULL(username, cleanup, "username should be NULL when omitted");
+   MCTF_ASSERT_PTR_NULL(database, cleanup, "database should be NULL when both omitted");
+   MCTF_ASSERT_STR_EQ(appname, "psql", cleanup, "appname mismatch");
+
+   free(appname);
+   appname = NULL;
+
+   /* Case 4: key without a value must be rejected */
+   static char missing_db_val[] = "\0\0\0\0\x00\x03\x00\x00"
+                                  "user\0alice\0database\0";
+   raw_msg.data = missing_db_val;
+   raw_msg.length = sizeof(missing_db_val);
+   MCTF_ASSERT_INT_EQ(pgagroal_extract_username_database(&raw_msg, &username, &database, &appname), 1, cleanup,
+                      "database key without value should fail");
+   MCTF_ASSERT_PTR_NULL(username, cleanup, "username should be NULL on error");
+   MCTF_ASSERT_PTR_NULL(database, cleanup, "database should be NULL on error");
+
+   static char missing_app_val[] = "\0\0\0\0\x00\x03\x00\x00"
+                                   "user\0alice\0application_name\0";
+   raw_msg.data = missing_app_val;
+   raw_msg.length = sizeof(missing_app_val);
+   MCTF_ASSERT_INT_EQ(pgagroal_extract_username_database(&raw_msg, &username, &database, &appname), 1, cleanup,
+                      "application_name key without value should fail");
+   MCTF_ASSERT_PTR_NULL(username, cleanup, "username should be NULL on error");
+   MCTF_ASSERT_PTR_NULL(appname, cleanup, "appname should be NULL on error");
+
+   /* Case 5: startup message missing final zero terminator byte must be rejected */
+   static char no_final_zero[] = "\0\0\0\0\x00\x03\x00\x00"
+                                 "user\0alice\0database\0mydb";
+   raw_msg.data = no_final_zero;
+   raw_msg.length = sizeof(no_final_zero); /* string literal has only one trailing NUL */
+   MCTF_ASSERT_INT_EQ(pgagroal_extract_username_database(&raw_msg, &username, &database, &appname), 1, cleanup,
+                      "startup message without final zero terminator should fail");
+   MCTF_ASSERT_PTR_NULL(username, cleanup, "username should be NULL on missing terminator");
+   MCTF_ASSERT_PTR_NULL(database, cleanup, "database should be NULL on missing terminator");
+
+   raw_msg.length = sizeof(no_final_zero) - 1; /* ends with 'b', no NUL at all */
+   MCTF_ASSERT_INT_EQ(pgagroal_extract_username_database(&raw_msg, &username, &database, &appname), 1, cleanup,
+                      "startup message with non-zero last byte should fail");
+
+   /* Even number of complete key/value strings (4) followed by an unterminated trailing byte + NUL */
+   static char even_no_final_zero[] = "\0\0\0\0\x00\x03\x00\x00"
+                                      "user\0alice\0database\0mydb\0x";
+   raw_msg.data = even_no_final_zero;
+   raw_msg.length = sizeof(even_no_final_zero);
+   MCTF_ASSERT_INT_EQ(pgagroal_extract_username_database(&raw_msg, &username, &database, &appname), 1, cleanup,
+                      "even-count startup message without final zero terminator should fail");
+
+cleanup:
+   pgagroal_free_message(msg);
+   free(username);
+   free(database);
+   free(appname);
+   MCTF_FINISH();
+}
