@@ -721,12 +721,14 @@ main(int argc, char** argv)
          if (l_port <= 1024)
          {
             warnx("Not allowed port %ld", l_port);
+            exit_code = 1;
             goto done;
          }
 
          if (pgagroal_connect(host, (int)l_port, &socket, config->keep_alive, config->nodelay))
          {
             warnx("No route to host: %s:%ld\n", host, l_port);
+            exit_code = 1;
             goto done;
          }
       }
@@ -764,6 +766,7 @@ username:
       if (!pgagroal_utf8_valid((const unsigned char*)password, strlen(password)))
       {
          warnx("pgagroal-cli: Invalid UTF-8 encoding in password");
+         exit_code = 1;
          goto done;
       }
       // Check character length
@@ -771,11 +774,13 @@ username:
       if (char_count == (size_t)-1)
       {
          warnx("pgagroal-cli: Invalid UTF-8 encoding in password");
+         exit_code = 1;
          goto done;
       }
       if (strlen(password) >= MAX_PASSWORD_LENGTH)
       {
          warnx("pgagroal-cli: Password too long (max %d bytes)", MAX_PASSWORD_LENGTH - 1);
+         exit_code = 1;
          goto done;
       }
 
@@ -783,6 +788,7 @@ username:
       if (pgagroal_remote_management_scram_sha256(username, password, socket, &s_ssl) != AUTH_SUCCESS)
       {
          printf("pgagroal-cli: Bad credentials for %s\n", username);
+         exit_code = 1;
          goto done;
       }
    }
