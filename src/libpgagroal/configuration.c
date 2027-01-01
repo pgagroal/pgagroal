@@ -3183,6 +3183,7 @@ extract_limit(char* str, int server_max, char** database, char** user, int* max_
               char aliases[MAX_ALIASES][MAX_DATABASE_LENGTH], int* aliases_count)
 {
    int offset = 0;
+   int next = 0;
    int length;
    char* value = NULL;
    char* db_part = NULL;
@@ -3373,10 +3374,11 @@ extract_limit(char* str, int server_max, char** database, char** user, int* max_
    free(value);
    value = NULL;
 
-   // Extract initial_size (optional)
-   offset = extract_value(str, offset, &value);
-   if (offset != -1 && value && !pgagroal_strcmp("", value))
+   // Extract initial_size (optional): a missing column must not mark the row as broken
+   next = extract_value(str, offset, &value);
+   if (next != -1 && value && !pgagroal_strcmp("", value))
    {
+      offset = next;
       if (pgagroal_strcasecmp("all", value))
       {
          *initial_size = server_max;
@@ -3393,9 +3395,10 @@ extract_limit(char* str, int server_max, char** database, char** user, int* max_
    }
 
    // Extract min_size (optional)
-   offset = extract_value(str, offset, &value);
-   if (offset != -1 && value && !pgagroal_strcmp("", value))
+   next = extract_value(str, offset, &value);
+   if (next != -1 && value && !pgagroal_strcmp("", value))
    {
+      offset = next;
       if (pgagroal_strcasecmp("all", value))
       {
          *min_size = server_max;

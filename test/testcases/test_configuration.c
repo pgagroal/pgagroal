@@ -838,6 +838,64 @@ cleanup:
    MCTF_FINISH();
 }
 
+MCTF_TEST(test_configuration_limit_optional_columns)
+{
+   char path[] = "/tmp/pgagroal_limit_optional_XXXXXX";
+   struct main_configuration* config = NULL;
+   FILE* file = NULL;
+   int fd = -1;
+   bool unlink_path = false;
+
+   config = calloc(1, sizeof(struct main_configuration));
+   MCTF_ASSERT_PTR_NONNULL(config, cleanup, "calloc failed for main_configuration");
+   pgagroal_init_configuration(config);
+   config->max_connections = 100;
+
+   fd = mkstemp(path);
+   MCTF_ASSERT(fd != -1, cleanup, "mkstemp failed");
+   unlink_path = true;
+   file = fdopen(fd, "w");
+   MCTF_ASSERT_PTR_NONNULL(file, cleanup, "fdopen failed");
+   fd = -1;
+   fprintf(file, "db0 user0 2\n");
+   fprintf(file, "db1 user1 3 1\n");
+   fprintf(file, "db2 user2 4 2 1\n");
+   fclose(file);
+   file = NULL;
+
+   MCTF_ASSERT_INT_EQ(pgagroal_read_limit_configuration(config, path), PGAGROAL_CONFIGURATION_STATUS_OK,
+                      cleanup, "reading the limit file failed");
+   MCTF_ASSERT_INT_EQ(config->number_of_limits, 3, cleanup, "rows without the optional columns must be kept");
+
+   MCTF_ASSERT_STR_EQ(config->limits[0].database, "db0", cleanup, "row 1 database");
+   MCTF_ASSERT_INT_EQ(config->limits[0].max_size, 2, cleanup, "row 1 max_size");
+   MCTF_ASSERT_INT_EQ(config->limits[0].initial_size, 0, cleanup, "row 1 initial_size");
+   MCTF_ASSERT_INT_EQ(config->limits[0].min_size, 0, cleanup, "row 1 min_size");
+
+   MCTF_ASSERT_STR_EQ(config->limits[1].database, "db1", cleanup, "row 2 database");
+   MCTF_ASSERT_INT_EQ(config->limits[1].initial_size, 1, cleanup, "row 2 initial_size");
+   MCTF_ASSERT_INT_EQ(config->limits[1].min_size, 0, cleanup, "row 2 min_size");
+
+   MCTF_ASSERT_INT_EQ(config->limits[2].initial_size, 2, cleanup, "row 3 initial_size");
+   MCTF_ASSERT_INT_EQ(config->limits[2].min_size, 1, cleanup, "row 3 min_size");
+
+cleanup:
+   if (file != NULL)
+   {
+      fclose(file);
+   }
+   else if (fd != -1)
+   {
+      close(fd);
+   }
+   if (unlink_path)
+   {
+      unlink(path);
+   }
+   free(config);
+   MCTF_FINISH();
+}
+
 MCTF_TEST(test_configuration_server_section_keys)
 {
    struct main_configuration config;
