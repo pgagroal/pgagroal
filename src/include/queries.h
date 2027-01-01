@@ -64,6 +64,15 @@ const char*
 pgagroal_queries_wal_receiver_status(void);
 
 /**
+ * SQL for the connection limits of the server (max_connections,
+ * superuser_reserved_connections and reserved_connections, three columns).
+ * reserved_connections is NULL before PostgreSQL 16.
+ * @return Static query string (do not free)
+ */
+char*
+pgagroal_queries_connection_limits(void);
+
+/**
  * Read PostgreSQL wire-protocol messages from fd until ReadyForQuery, and fill values
  *
  * @param fd Open server connection after a query was sent

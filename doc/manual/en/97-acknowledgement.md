@@ -58,6 +58,7 @@ Ameya Gupta <ameya7072@gmail.com>
 Mohamed Hamed <alkmohamed40@gmail.com>
 Hardik Kaurani <hardikkaurani1@gmail.com>
 Arjun S. (arj-co) <arjco@proton.me>
+Abdelrahman Hedia <bodyhadia44@gmail.com>
 ```
 
 ## Committers
