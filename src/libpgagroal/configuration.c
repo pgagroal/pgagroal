@@ -929,10 +929,16 @@ pgagroal_validate_configuration(void* shm, bool has_unix_socket, bool has_main_s
          return 1;
       }
 
-      /* see doc: https://docs.kernel.org/admin-guide/sysctl/kernel.html#io-uring-disabled */
-      if (config->common.tls || (rval == '1') || (rval == '2'))
+      tls = config->common.tls;
+      FOREACH_VALID_SERVER
       {
-         if (config->common.tls)
+         tls = tls || config->servers[i].tls;
+      }
+
+      /* see doc: https://docs.kernel.org/admin-guide/sysctl/kernel.html#io-uring-disabled */
+      if (tls || (rval == '1') || (rval == '2'))
+      {
+         if (tls)
          {
             pgagroal_log_warn("io_uring not supported with tls on");
          }

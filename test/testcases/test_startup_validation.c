@@ -146,6 +146,33 @@ cleanup:
    MCTF_FINISH();
 }
 
+// io_uring reads the socket itself, so it can't be used with TLS to a server
+MCTF_TEST(test_server_validation_io_uring_server_tls)
+{
+   struct main_configuration config;
+   char path[MAX_PATH];
+   int ret;
+
+   memset(&config, 0, sizeof(struct main_configuration));
+   pgagroal_init_configuration(&config);
+
+   MCTF_ASSERT(build_test_conf_path("10", path, sizeof(path)) == 0,
+               cleanup, "Failed to build config path");
+
+   ret = pgagroal_read_configuration(&config, path, false);
+   MCTF_ASSERT_INT_EQ(ret, 0, cleanup, "pgagroal_read_configuration should succeed");
+
+   config.servers[1].tls = true;
+
+   ret = pgagroal_validate_configuration(&config, true, true);
+   MCTF_ASSERT_INT_EQ(ret, 0, cleanup, "validation should pass with TLS to a server");
+   MCTF_ASSERT(config.ev_backend != PGAGROAL_EVENT_BACKEND_IO_URING, cleanup,
+               "io_uring should not be used with TLS to a server");
+
+cleanup:
+   MCTF_FINISH();
+}
+
 // duplicate system_identifier with primary=on + primary=off: should pass
 MCTF_TEST(test_server_validation_duplicate_system_identifier_primary_on_off)
 {
