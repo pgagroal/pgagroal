@@ -102,6 +102,7 @@ enum event_type {
    PGAGROAL_EVENT_TYPE_WORKER,
    PGAGROAL_EVENT_TYPE_SIGNAL,
    PGAGROAL_EVENT_TYPE_PERIODIC,
+   PGAGROAL_EVENT_TYPE_WAKEUP,
 };
 
 /* Defines return codes for event operations */

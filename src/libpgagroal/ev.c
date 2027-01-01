@@ -53,6 +53,7 @@
 #if HAVE_LINUX
 #if HAVE_IO_URING
 #include <liburing.h>
+#include <poll.h>
 #endif
 #include <netdb.h>
 #include <sys/epoll.h>
@@ -75,6 +76,11 @@ static int (*io_stop)(struct io_watcher*);
 static void signal_handler(int signum, siginfo_t* info, void* p);
 static void signal_dispatch(void);
 
+static int (*wakeup_start)(void);
+static int wakeup_open(void);
+static void wakeup_close(void);
+static void wakeup_drain(void);
+
 static int (*periodic_init)(struct periodic_watcher*, int64_t, int64_t);
 static int (*periodic_start)(struct periodic_watcher*);
 static int (*periodic_stop)(struct periodic_watcher*);
@@ -86,6 +92,7 @@ static int ev_io_uring_init(void);
 static int ev_io_uring_destroy(void);
 static int ev_io_uring_loop(void);
 static int ev_io_uring_fork(void);
+static int ev_io_uring_wakeup_start(void);
 static int ev_io_uring_handler(struct io_uring_cqe*);
 #if EXPERIMENTAL_FEATURE_RECV_MULTISHOT_ENABLED
 static int ev_io_uring_setup_buffers(void);
@@ -103,6 +110,7 @@ static int ev_epoll_init(void);
 static int ev_epoll_destroy(void);
 static int ev_epoll_loop(void);
 static int ev_epoll_fork(void);
+static int ev_epoll_wakeup_start(void);
 static int ev_epoll_handler(void*);
 
 static int ev_epoll_io_start(struct io_watcher*);
@@ -120,6 +128,7 @@ static int ev_kqueue_init(void);
 static int ev_kqueue_destroy(void);
 static int ev_kqueue_loop(void);
 static int ev_kqueue_fork(void);
+static int ev_kqueue_wakeup_start(void);
 static int ev_kqueue_handler(struct kevent*);
 
 static int ev_kqueue_io_start(struct io_watcher*);
@@ -147,6 +156,13 @@ static _Atomic(signal_cb) signal_callbacks[PGAGROAL_NSIG];
 static pid_t signal_owners[PGAGROAL_NSIG];
 static volatile sig_atomic_t signal_pending[PGAGROAL_NSIG];
 static volatile sig_atomic_t signals_pending = 0;
+
+/* The signal handler writes a byte to this pipe so the loop wakes up and
+ * runs the signal callbacks, instead of polling for them with a timeout.
+ * Each process creates its own pipe when it creates its loop */
+static event_watcher_t wakeup_watcher = {.type = PGAGROAL_EVENT_TYPE_WAKEUP};
+static int wakeup_fds[2] = {-1, -1};
+static volatile sig_atomic_t wakeup_write_fd = -1;
 
 #if HAVE_LINUX
 
@@ -230,6 +246,7 @@ setup_ops(void)
       periodic_init = ev_io_uring_periodic_init;
       periodic_start = ev_io_uring_periodic_start;
       periodic_stop = ev_io_uring_periodic_stop;
+      wakeup_start = ev_io_uring_wakeup_start;
       return PGAGROAL_EVENT_RC_OK;
    }
 #else
@@ -250,6 +267,7 @@ setup_ops(void)
       periodic_init = ev_epoll_periodic_init;
       periodic_start = ev_epoll_periodic_start;
       periodic_stop = ev_epoll_periodic_stop;
+      wakeup_start = ev_epoll_wakeup_start;
       return PGAGROAL_EVENT_RC_OK;
    }
 #else
@@ -264,6 +282,7 @@ setup_ops(void)
       periodic_init = ev_kqueue_periodic_init;
       periodic_start = ev_kqueue_periodic_start;
       periodic_stop = ev_kqueue_periodic_stop;
+      wakeup_start = ev_kqueue_wakeup_start;
       return PGAGROAL_EVENT_RC_OK;
    }
 #endif /* HAVE_LINUX */
@@ -343,6 +362,14 @@ pgagroal_event_loop_init(void)
       goto error;
    }
 
+   if (wakeup_open() || wakeup_start())
+   {
+      pgagroal_log_fatal("Failed to set up the signal wakeup");
+      wakeup_close();
+      loop_destroy();
+      goto error;
+   }
+
    return loop;
 
 error:
@@ -381,6 +408,10 @@ pgagroal_event_loop_fork(void)
       return PGAGROAL_EVENT_RC_FATAL;
    }
 
+   /* The child creates its own pipe with its own loop, so a signal to the
+    * child doesn't wake the parent */
+   wakeup_close();
+
    /* no need to empty sigset */
    rc = loop_fork();
 
@@ -398,6 +429,7 @@ pgagroal_event_loop_destroy(void)
    }
 
    rc = loop_destroy();
+   wakeup_close();
 
 #if HAVE_LINUX
    for (int i = 0; i < loop->events_nr; i++)
@@ -1073,20 +1105,21 @@ ev_io_uring_loop(void)
    int to_wait = 1; /* at first, wait for any 1 event */
    unsigned int head;
    struct io_uring_cqe* cqe = NULL;
-   struct __kernel_timespec* ts = NULL;
-   struct __kernel_timespec idle_ts = {
-      .tv_sec = 0,
-      .tv_nsec = 100000LL, /* seems best with 100000LL ns for most loads */
-   };
 
    pgagroal_event_loop_start();
    while (pgagroal_event_loop_is_running())
    {
       signal_dispatch();
 
-      ts = &idle_ts;
+      /* A signal callback may have stopped the loop, and its wakeup byte can
+       * already be drained, so nothing would wake the wait below */
+      if (!pgagroal_event_loop_is_running())
+      {
+         break;
+      }
 
-      io_uring_submit_and_wait_timeout(&loop->ring_rcv, &cqe, to_wait, ts, NULL);
+      /* No timeout: a signal wakes the loop through the wakeup pipe */
+      io_uring_submit_and_wait_timeout(&loop->ring_rcv, &cqe, to_wait, NULL, NULL);
 
       if (*loop->ring_rcv.cq.koverflow)
       {
@@ -1121,6 +1154,21 @@ ev_io_uring_loop(void)
    }
 
    return rc;
+}
+
+static int
+ev_io_uring_wakeup_start(void)
+{
+   struct io_uring_sqe* sqe = io_uring_get_sqe(&loop->ring_rcv);
+   if (!sqe)
+   {
+      pgagroal_log_error("io_uring: no SQE available for the signal wakeup");
+      return PGAGROAL_EVENT_RC_ERROR;
+   }
+   io_uring_prep_poll_add(sqe, wakeup_fds[0], POLLIN);
+   io_uring_sqe_set_data(sqe, &wakeup_watcher);
+   io_uring_submit(&loop->ring_rcv);
+   return PGAGROAL_EVENT_RC_OK;
 }
 
 static int
@@ -1190,6 +1238,19 @@ ev_io_uring_handler(struct io_uring_cqe* cqe)
          pgagroal_log_debug("io_uring: dropping stale completion for stopped watcher (res=%d)",
                             cqe->res);
          return PGAGROAL_EVENT_RC_OK;
+      case PGAGROAL_EVENT_TYPE_WAKEUP:
+         if (cqe->res < 0)
+         {
+            pgagroal_log_error("io_uring: signal wakeup poll failed: %s", strerror(-cqe->res));
+            break;
+         }
+         /* signal_dispatch() runs at the top of the loop */
+         wakeup_drain();
+         if (!(cqe->flags & IORING_CQE_F_MORE))
+         {
+            rc = ev_io_uring_wakeup_start();
+         }
+         break;
       case PGAGROAL_EVENT_TYPE_PERIODIC:
          per = (struct periodic_watcher*)watcher;
          per->cb();
@@ -1339,26 +1400,22 @@ ev_epoll_loop(void)
    int rc = PGAGROAL_EVENT_RC_OK;
    int nfds;
    struct epoll_event events[MAX_EVENTS];
-#if HAVE_EPOLL_PWAIT2
-   struct timespec timeout_ts = {
-      .tv_sec = 0,
-      .tv_nsec = 10000000LL,
-   };
-#else
-   int timeout = 10LL; /* ms */
-#endif /* HAVE_EPOLL_PWAIT2 */
 
    pgagroal_event_loop_start();
    while (pgagroal_event_loop_is_running())
    {
       signal_dispatch();
 
-#if HAVE_EPOLL_PWAIT2
-      nfds = epoll_pwait2(loop->epollfd, events, MAX_EVENTS, &timeout_ts,
-                          &loop->sigset);
-#else
-      nfds = epoll_pwait(loop->epollfd, events, MAX_EVENTS, timeout, &loop->sigset);
-#endif
+      /* A signal callback may have stopped the loop, and its wakeup byte can
+       * already be drained, so nothing would wake the wait below */
+      if (!pgagroal_event_loop_is_running())
+      {
+         break;
+      }
+
+      /* No timeout, and the signals stay unblocked while waiting: a signal
+       * wakes the loop through the wakeup pipe */
+      nfds = epoll_wait(loop->epollfd, events, MAX_EVENTS, -1);
 
       if (nfds == -1)
       {
@@ -1394,6 +1451,21 @@ ev_epoll_init(void)
    {
       pgagroal_log_fatal("epoll_init error: %s", strerror(errno));
       return PGAGROAL_EVENT_RC_FATAL;
+   }
+   return PGAGROAL_EVENT_RC_OK;
+}
+
+static int
+ev_epoll_wakeup_start(void)
+{
+   struct epoll_event event = {0};
+
+   event.events = EPOLLIN;
+   event.data.u64 = (uint64_t)(uintptr_t)&wakeup_watcher;
+   if (epoll_ctl(loop->epollfd, EPOLL_CTL_ADD, wakeup_fds[0], &event) == -1)
+   {
+      pgagroal_log_error("epoll_ctl wakeup add: %s", strerror(errno));
+      return PGAGROAL_EVENT_RC_ERROR;
    }
    return PGAGROAL_EVENT_RC_OK;
 }
@@ -1436,6 +1508,12 @@ static int
 ev_epoll_handler(void* watcher)
 {
    enum event_type type = ((event_watcher_t*)watcher)->type;
+   if (type == PGAGROAL_EVENT_TYPE_WAKEUP)
+   {
+      /* signal_dispatch() runs at the top of the loop */
+      wakeup_drain();
+      return PGAGROAL_EVENT_RC_OK;
+   }
    if (type == PGAGROAL_EVENT_TYPE_PERIODIC)
    {
       return ev_epoll_periodic_handler((struct periodic_watcher*)watcher);
@@ -1648,16 +1726,21 @@ ev_kqueue_loop(void)
    int rc = PGAGROAL_EVENT_RC_OK;
    int nfds;
    struct kevent events[MAX_EVENTS];
-   struct timespec timeout;
-   timeout.tv_sec = 0;
-   timeout.tv_nsec = 10000000; /* 10 ms */
 
    pgagroal_event_loop_start();
    while (pgagroal_event_loop_is_running())
    {
       signal_dispatch();
 
-      nfds = kevent(loop->kqueuefd, NULL, 0, events, MAX_EVENTS, &timeout);
+      /* A signal callback may have stopped the loop, and its wakeup byte can
+       * already be drained, so nothing would wake the wait below */
+      if (!pgagroal_event_loop_is_running())
+      {
+         break;
+      }
+
+      /* No timeout: a signal wakes the loop through the wakeup pipe */
+      nfds = kevent(loop->kqueuefd, NULL, 0, events, MAX_EVENTS, NULL);
       if (nfds == -1)
       {
          if (errno == EINTR)
@@ -1697,6 +1780,20 @@ ev_kqueue_init(void)
 }
 
 static int
+ev_kqueue_wakeup_start(void)
+{
+   struct kevent kev;
+
+   EV_SET(&kev, wakeup_fds[0], EVFILT_READ, EV_ADD, 0, 0, &wakeup_watcher);
+   if (kevent(loop->kqueuefd, &kev, 1, NULL, 0, NULL) == -1)
+   {
+      pgagroal_log_error("kevent wakeup add: %s", strerror(errno));
+      return PGAGROAL_EVENT_RC_ERROR;
+   }
+   return PGAGROAL_EVENT_RC_OK;
+}
+
+static int
 ev_kqueue_fork(void)
 {
    if (loop->kqueuefd >= 0)
@@ -1721,6 +1818,13 @@ ev_kqueue_destroy(void)
 static int
 ev_kqueue_handler(struct kevent* kev)
 {
+   if (kev->udata == &wakeup_watcher)
+   {
+      /* signal_dispatch() runs at the top of the loop */
+      wakeup_drain();
+      return PGAGROAL_EVENT_RC_OK;
+   }
+
    switch (kev->filter)
    {
       case EVFILT_TIMER:
@@ -2097,6 +2201,75 @@ signal_handler(int signum, siginfo_t* si __attribute__((unused)), void* p __attr
     * have interrupted a log line or malloc(). Run them from the loop */
    signal_pending[signum] = 1;
    signals_pending = 1;
+
+   /* Wake the loop: it waits without a timeout. write() is async-signal-safe,
+    * and a full pipe already has a wakeup pending */
+   int fd = wakeup_write_fd;
+   if (fd >= 0)
+   {
+      int saved_errno = errno;
+      ssize_t written __attribute__((unused)) = write(fd, "", 1);
+      errno = saved_errno;
+   }
+}
+
+static int
+wakeup_open(void)
+{
+   int fds[2];
+
+   wakeup_close();
+
+   if (pipe(fds) == -1)
+   {
+      pgagroal_log_error("wakeup pipe: %s", strerror(errno));
+      return PGAGROAL_EVENT_RC_ERROR;
+   }
+
+   for (int i = 0; i < 2; i++)
+   {
+      int flags = fcntl(fds[i], F_GETFL, 0);
+      if (flags == -1 || fcntl(fds[i], F_SETFL, flags | O_NONBLOCK) == -1 ||
+          fcntl(fds[i], F_SETFD, FD_CLOEXEC) == -1)
+      {
+         pgagroal_log_error("wakeup pipe fcntl: %s", strerror(errno));
+         close(fds[0]);
+         close(fds[1]);
+         return PGAGROAL_EVENT_RC_ERROR;
+      }
+   }
+
+   wakeup_fds[0] = fds[0];
+   wakeup_fds[1] = fds[1];
+   wakeup_write_fd = fds[1];
+
+   return PGAGROAL_EVENT_RC_OK;
+}
+
+static void
+wakeup_close(void)
+{
+   /* Stop the signal handler from writing before the descriptor goes away */
+   wakeup_write_fd = -1;
+
+   for (int i = 0; i < 2; i++)
+   {
+      if (wakeup_fds[i] >= 0)
+      {
+         close(wakeup_fds[i]);
+         wakeup_fds[i] = -1;
+      }
+   }
+}
+
+static void
+wakeup_drain(void)
+{
+   char buf[64];
+
+   while (read(wakeup_fds[0], buf, sizeof(buf)) > 0)
+   {
+   }
 }
 
 static void
