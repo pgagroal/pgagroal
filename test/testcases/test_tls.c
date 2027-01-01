@@ -27,8 +27,13 @@
  */
 
 #include <mctf.h>
+#include <pgagroal.h>
+#include <configuration.h>
+#include <pool.h>
+#include <shmem.h>
 #include <tls.h>
 
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -1074,6 +1079,112 @@ cleanup:
    if (ctx != NULL)
    {
       SSL_CTX_free(ctx);
+   }
+   MCTF_FINISH();
+}
+
+// A pooled TLS connection is checked over TLS, and can still be used after that
+MCTF_TEST(test_pgagroal_tls_pool_validation)
+{
+   SSL_CTX* sctx = NULL;
+   SSL_CTX* cctx = NULL;
+   struct tls* s = NULL;
+   struct tls* c = NULL;
+   struct main_configuration* config = NULL;
+   size_t size = sizeof(struct main_configuration) + sizeof(struct connection);
+   void* saved = shmem;
+   SSL* ssl = NULL;
+   int sv[2] = {-1, -1};
+   int slot = -1;
+   int status = -1;
+   pid_t pid = -1;
+
+   sctx = tls_test_server_ctx_tls13();
+   cctx = tls_test_client_ctx_tls13();
+   MCTF_ASSERT_PTR_NONNULL(sctx, cleanup, "server ctx");
+   MCTF_ASSERT_PTR_NONNULL(cctx, cleanup, "client ctx");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_create(sctx, true, &s), PGAGROAL_TLS_OK, cleanup, "server create");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_create(cctx, false, &c), PGAGROAL_TLS_OK, cleanup, "client create");
+   MCTF_ASSERT_INT_EQ(tls_test_handshake(c, s), 0, cleanup, "handshake");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_own(c), PGAGROAL_TLS_OK, cleanup, "own client");
+   MCTF_ASSERT_INT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0, cleanup, "socketpair");
+
+   /* the server answers two checks */
+   pid = fork();
+   MCTF_ASSERT(pid >= 0, cleanup, "fork");
+   if (pid == 0)
+   {
+      char query[64];
+      size_t n = 0;
+
+      close(sv[1]);
+      for (int i = 0; i < 2; i++)
+      {
+         if (pgagroal_tls_socket_read(s, sv[0], query, sizeof(query), &n) != PGAGROAL_TLS_OK || n != 15 || query[0] != 'Q' ||
+             pgagroal_tls_socket_write(s, sv[0], "Z\0\0\0\5I", 6) != PGAGROAL_TLS_OK)
+         {
+            _exit(1);
+         }
+      }
+      _exit(0);
+   }
+   close(sv[0]);
+   sv[0] = -1;
+
+   /* a pool with this connection only */
+   MCTF_ASSERT_INT_EQ(pgagroal_create_shared_memory(size, HUGEPAGE_OFF, (void**)&config), 0, cleanup, "shared memory");
+   shmem = config;
+   signal(SIGPIPE, SIG_IGN); /* a failed check writes to the connection when it closes it */
+   pgagroal_init_configuration(config);
+   config->max_connections = 1;
+   config->max_retries = 0;
+   config->blocking_timeout = PGAGROAL_TIME_DISABLED;
+   config->validation = VALIDATION_FOREGROUND;
+   config->connections[0].limit_rule = -1;
+   config->connections[0].fd = sv[1];
+   memcpy(config->connections[0].username, "user", 4);
+   memcpy(config->connections[0].database, "db", 2);
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_record_export(&c->record, (unsigned char*)config->connections[0].tls_context,
+                                                 sizeof(config->connections[0].tls_context),
+                                                 &config->connections[0].tls_context_length),
+                      PGAGROAL_TLS_OK, cleanup, "park");
+
+   for (int i = 0; i < 2; i++)
+   {
+      atomic_store(&config->states[0], STATE_FREE);
+      atomic_store(&config->active_connections, 0);
+      MCTF_ASSERT_INT_EQ(pgagroal_get_connection("user", "db", true, false, &slot, &ssl), 0, cleanup, "check %d failed", i + 1);
+      MCTF_ASSERT_INT_EQ(slot, 0, cleanup, "pooled connection");
+   }
+
+cleanup:
+   signal(SIGPIPE, SIG_DFL);
+   shmem = saved;
+   if (config != NULL)
+   {
+      pgagroal_destroy_shared_memory(config, size);
+   }
+   if (sv[0] >= 0)
+   {
+      close(sv[0]);
+   }
+   if (sv[1] >= 0)
+   {
+      close(sv[1]);
+   }
+   if (pid > 0)
+   {
+      waitpid(pid, &status, 0);
+   }
+   pgagroal_tls_free(s);
+   pgagroal_tls_free(c);
+   if (sctx != NULL)
+   {
+      SSL_CTX_free(sctx);
+   }
+   if (cctx != NULL)
+   {
+      SSL_CTX_free(cctx);
    }
    MCTF_FINISH();
 }

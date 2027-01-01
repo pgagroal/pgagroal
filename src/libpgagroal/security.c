@@ -80,7 +80,6 @@ static int get_auth_type(struct message* msg, int* auth_type);
 static int compare_auth_response(struct message* orig, struct message* response, int auth_type);
 
 static int use_pooled_connection(SSL* c_ssl, int client_fd, int slot, char* username, char* database, int hba_method, SSL** server_ssl);
-static int resume_backend_tls(int slot, SSL** server_ssl);
 static int use_unpooled_connection(struct message* msg, SSL* c_ssl, int client_fd, int slot,
                                    char* username, int hba_method, SSL** server_ssl);
 static int client_trust(SSL* c_ssl, int client_fd, char* username, char* password, int slot);
@@ -1401,10 +1400,9 @@ compare_auth_response(struct message* orig, struct message* response, int auth_t
    return 1;
 }
 
-/* Resume a parked backend TLS context on checkout. The carrier SSL is never
- * handshaken; only the imported record layer moves traffic. */
-static int
-resume_backend_tls(int slot, SSL** server_ssl)
+/* The carrier SSL is never handshaken; only the imported record layer moves traffic. */
+int
+pgagroal_resume_backend_tls(int slot, SSL** server_ssl)
 {
    SSL_CTX* ctx = NULL;
    struct tls* t = NULL;
@@ -1481,7 +1479,7 @@ use_pooled_connection(SSL* c_ssl, int client_fd, int slot, char* username, char*
     * this the proxy would speak plaintext into an encrypted backend socket. */
    if (config->connections[slot].tls_context_length > 0)
    {
-      if (resume_backend_tls(slot, server_ssl))
+      if (pgagroal_resume_backend_tls(slot, server_ssl))
       {
          goto error;
       }

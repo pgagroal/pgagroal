@@ -485,11 +485,12 @@ pgagroal_create_cancel_request_message(int pid, int secret, struct message** msg
 
 /**
  * Is the connection valid
+ * @param ssl The SSL struct, or NULL
  * @param socket The socket descriptor
  * @return true upon success, otherwise false
  */
 bool
-pgagroal_connection_isvalid(int socket);
+pgagroal_connection_isvalid(SSL* ssl, int socket);
 
 /**
  * Log a message

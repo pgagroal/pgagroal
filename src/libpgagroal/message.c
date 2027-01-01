@@ -1525,7 +1525,7 @@ pgagroal_create_cancel_request_message(int pid, int secret, struct message** msg
 }
 
 bool
-pgagroal_connection_isvalid(int socket)
+pgagroal_connection_isvalid(SSL* ssl, int socket)
 {
    int status;
    int size = 15;
@@ -1545,13 +1545,13 @@ pgagroal_connection_isvalid(int socket)
    msg.length = size;
    msg.data = &valid;
 
-   status = write_message(socket, &msg);
+   status = pgagroal_write_message(ssl, socket, &msg);
    if (status != MESSAGE_STATUS_OK)
    {
       goto error;
    }
 
-   status = read_message(socket, true, 0, &reply);
+   status = pgagroal_read_block_message(ssl, socket, &reply);
    if (status != MESSAGE_STATUS_OK)
    {
       goto error;

@@ -159,6 +159,15 @@ void
 pgagroal_close_ssl(SSL* ssl);
 
 /**
+ * Resume the parked TLS context of a server connection
+ * @param slot The slot
+ * @param server_ssl The resulting SSL structure
+ * @return 0 upon success, otherwise 1
+ */
+int
+pgagroal_resume_backend_tls(int slot, SSL** server_ssl);
+
+/**
  * Check if a request is SSL request or not
  * @param client_fd The client file descriptor
  */

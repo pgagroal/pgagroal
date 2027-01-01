@@ -248,7 +248,7 @@ pgagroal_worker(int client_fd, char* address, char** argv)
       else
       {
          if (pgagroal_socket_isvalid(config->connections[slot].fd) &&
-             pgagroal_connection_isvalid(config->connections[slot].fd) &&
+             pgagroal_connection_isvalid(server_ssl, config->connections[slot].fd) &&
              config->connections[slot].has_security != SECURITY_INVALID)
          {
             pgagroal_tracking_event_socket(TRACKER_SOCKET_DISASSOCIATE_SERVER, config->connections[slot].fd);

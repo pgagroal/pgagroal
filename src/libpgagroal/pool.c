@@ -68,6 +68,7 @@ static void check_graceful_shutdown_trigger(void);
 static bool increase_connections(int best_rule);
 static bool fetch_descriptor(int slot);
 static bool holds_descriptor(int slot);
+static bool pooled_connection_isvalid(int slot);
 
 int pgagroal_known_fds[MAX_NUMBER_OF_CONNECTIONS];
 long long pgagroal_fd_generation = 0;
@@ -341,7 +342,7 @@ start:
 
          if (!kill && config->validation == VALIDATION_FOREGROUND)
          {
-            kill = !pgagroal_connection_isvalid(config->connections[*slot].fd);
+            kill = !pooled_connection_isvalid(*slot);
          }
 
          if (kill)
@@ -1061,7 +1062,7 @@ pgagroal_validation(void)
          /* Ok, send SELECT 1 */
          if (!kill)
          {
-            kill = !pgagroal_connection_isvalid(config->connections[i].fd);
+            kill = !pooled_connection_isvalid(i);
          }
 
          if (kill)
@@ -2248,4 +2249,35 @@ holds_descriptor(int slot)
    /* connections[slot].fd is ours if main received it before we were forked,
     * or if we fetched it from main */
    return generation <= pgagroal_fd_generation || generation == fetched_generations[slot];
+}
+
+static bool
+pooled_connection_isvalid(int slot)
+{
+   bool valid = false;
+   SSL* ssl = NULL;
+   struct tls* t = NULL;
+   struct main_configuration* config;
+
+   config = (struct main_configuration*)shmem;
+
+   if (config->connections[slot].tls_context_length > 0 && pgagroal_resume_backend_tls(slot, &ssl))
+   {
+      return false;
+   }
+
+   valid = pgagroal_connection_isvalid(ssl, config->connections[slot].fd);
+
+   if (ssl != NULL)
+   {
+      /* The check moved the sequence numbers, so park the context again */
+      t = pgagroal_tls_from_ssl(ssl);
+      valid = valid && t->rbuf_len == 0 &&
+              !pgagroal_tls_record_export(&t->record, (unsigned char*)config->connections[slot].tls_context,
+                                          sizeof(config->connections[slot].tls_context),
+                                          &config->connections[slot].tls_context_length);
+      pgagroal_close_ssl(ssl);
+   }
+
+   return valid;
 }
