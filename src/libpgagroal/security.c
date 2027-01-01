@@ -92,6 +92,8 @@ static int server_passthrough(struct message* msg, int auth_type, SSL* c_ssl, SS
 static void scram_strip_channel_binding(struct message* msg);
 static int server_authenticate(struct message* msg, int auth_type, char* username, char* password,
                                int slot, SSL* server_ssl);
+static int authenticate_backend_socket(char* username, char* password, char* database,
+                                       int slot, SSL* server_ssl);
 static int server_trust(int slot, SSL* server_ssl);
 static int server_password(char* username, char* password, int slot, SSL* server_ssl);
 static int server_scram256(char* username, char* password, int slot, SSL* server_ssl);
@@ -556,8 +558,14 @@ error:
    return 1;
 }
 
-int
-pgagroal_prefill_auth(char* username, char* password, char* database, int* slot, SSL** server_ssl)
+/* Core of the backend authentication handshake, shared by the prefill path
+ * and by the transaction pipeline's on-demand backend creation (#344):
+ * startup message, auth-type negotiation and server_authenticate() for the
+ * trust, password and SCRAM-SHA-256 models. The caller owns the slot: it
+ * provides a connected socket in config->connections[slot].fd and handles
+ * the failure cleanup. */
+static int
+authenticate_backend_socket(char* username, char* password, char* database, int slot, SSL* server_ssl)
 {
    int server_fd = -1;
    int auth_type = -1;
@@ -565,45 +573,37 @@ pgagroal_prefill_auth(char* username, char* password, char* database, int* slot,
    struct main_configuration* config = NULL;
    struct message* startup_msg = NULL;
    struct message* msg = NULL;
-   int ret = -1;
    int status = -1;
-   char* real_database = NULL;
 
    config = (struct main_configuration*)shmem;
 
-   *slot = -1;
-   *server_ssl = NULL;
-
-   /* Get connection */
-   pgagroal_tracking_event_basic(TRACKER_PREFILL, username, database);
-   ret = pgagroal_get_connection(username, database, false, false, slot, server_ssl);
-   if (ret != 0)
+   if (slot < 0 || slot >= config->max_connections)
    {
       goto error;
    }
-   server_fd = config->connections[*slot].fd;
-   real_database = resolve_database_alias(username, database);
 
-   status = pgagroal_create_startup_message(username, real_database, &startup_msg);
+   server_fd = config->connections[slot].fd;
+
+   status = pgagroal_create_startup_message(username, database, &startup_msg);
    if (status != MESSAGE_STATUS_OK)
    {
       goto error;
    }
 
-   status = pgagroal_write_message(*server_ssl, server_fd, startup_msg);
+   status = pgagroal_write_message(server_ssl, server_fd, startup_msg);
    if (status != MESSAGE_STATUS_OK)
    {
       goto error;
    }
 
-   status = pgagroal_read_block_message(*server_ssl, server_fd, &msg);
+   status = pgagroal_read_block_message(server_ssl, server_fd, &msg);
    if (status != MESSAGE_STATUS_OK)
    {
       goto error;
    }
 
    get_auth_type(msg, &auth_type);
-   pgagroal_log_trace("prefill_auth: auth type %d", auth_type);
+   pgagroal_log_trace("backend socket auth: auth type %d", auth_type);
 
    /* Supported security models: */
    /*   trust (0) */
@@ -618,24 +618,61 @@ pgagroal_prefill_auth(char* username, char* password, char* database, int* slot,
       goto error;
    }
 
-   if (server_authenticate(msg, auth_type, username, password, *slot, *server_ssl))
+   if (server_authenticate(msg, auth_type, username, password, slot, server_ssl))
    {
       goto error;
    }
 
-   server_state = atomic_load(&config->servers[config->connections[*slot].server].state);
+   server_state = atomic_load(&config->servers[config->connections[slot].server].state);
    if (server_state == SERVER_NOTINIT || server_state == SERVER_NOTINIT_PRIMARY)
    {
-      pgagroal_log_debug("Verify server mode: %d", config->connections[*slot].server);
-      pgagroal_update_server_state(*slot, server_fd, *server_ssl);
+      pgagroal_log_debug("Verify server mode: %d", config->connections[slot].server);
+      pgagroal_update_server_state(slot, server_fd, server_ssl);
       pgagroal_server_status();
+   }
+
+   pgagroal_free_message(startup_msg);
+   pgagroal_clear_message(msg);
+
+   return AUTH_SUCCESS;
+
+error:
+
+   pgagroal_free_message(startup_msg);
+   pgagroal_clear_message(msg);
+
+   return AUTH_ERROR;
+}
+
+int
+pgagroal_prefill_auth(char* username, char* password, char* database, int* slot, SSL** server_ssl)
+{
+   struct main_configuration* config = NULL;
+   char* real_database = NULL;
+   int ret = -1;
+
+   config = (struct main_configuration*)shmem;
+
+   *slot = -1;
+   *server_ssl = NULL;
+
+   /* Get connection */
+   pgagroal_tracking_event_basic(TRACKER_PREFILL, username, database);
+   ret = pgagroal_get_connection(username, database, false, false, slot, server_ssl);
+   if (ret != 0)
+   {
+      goto error;
+   }
+
+   real_database = resolve_database_alias(username, database);
+
+   if (authenticate_backend_socket(username, password, real_database, *slot, *server_ssl))
+   {
+      goto error;
    }
 
    pgagroal_log_trace("prefill_auth: has_security %d", config->connections[*slot].has_security);
    pgagroal_log_debug("prefill_auth: SUCCESS");
-
-   pgagroal_free_message(startup_msg);
-   pgagroal_clear_message(msg);
 
    return AUTH_SUCCESS;
 
@@ -652,10 +689,46 @@ error:
    *slot = -1;
    *server_ssl = NULL;
 
-   pgagroal_free_message(startup_msg);
-   pgagroal_clear_message(msg);
-
    return AUTH_ERROR;
+}
+
+int
+pgagroal_backend_authenticate(char* username, char* database, int slot)
+{
+   struct main_configuration* config = NULL;
+   char* password = NULL;
+   int user = -1;
+
+   config = (struct main_configuration*)shmem;
+
+   /* Issue #344: the transaction pipeline creates backends on behalf of the
+    * client, so the credentials of the known user are used to authenticate
+    * against PostgreSQL (trust, password or SCRAM-SHA-256). */
+   for (int i = 0; i < config->number_of_users && user == -1; i++)
+   {
+      if (pgagroal_strcmp(config->users[i].username, username))
+      {
+         user = i;
+      }
+   }
+
+   if (user == -1)
+   {
+      pgagroal_log_error("pgagroal_backend_authenticate: unknown user %s", username);
+      return AUTH_ERROR;
+   }
+
+   password = config->users[user].password;
+
+   if (authenticate_backend_socket(username, password, database, slot, NULL))
+   {
+      pgagroal_log_debug("backend_authenticate: ERROR");
+      return AUTH_ERROR;
+   }
+
+   pgagroal_log_debug("backend_authenticate: SUCCESS (slot %d user %s database %s)", slot, username, database);
+
+   return AUTH_SUCCESS;
 }
 
 int
