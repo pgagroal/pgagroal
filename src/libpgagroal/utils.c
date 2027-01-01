@@ -91,6 +91,19 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
    *database = NULL;
    *appname = NULL;
 
+   if (msg == NULL || msg->data == NULL || msg->length < 9)
+   {
+      return 1;
+   }
+
+   /* Startup packet must end with a zero terminator byte, and any non-empty
+    * parameter list must end with a NUL-terminated value before that byte. */
+   if (pgagroal_read_byte(msg->data + msg->length - 1) != 0 ||
+       (msg->length > 9 && pgagroal_read_byte(msg->data + msg->length - 2) != 0))
+   {
+      return 1;
+   }
+
    /* We know where the parameters start, and we know that the message is zero terminated */
    for (int i = 8; i < msg->length - 1; i++)
    {
@@ -99,6 +112,16 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
       {
          counter++;
       }
+   }
+
+   if (counter % 2 != 0)
+   {
+      return 1;
+   }
+
+   if (counter == 0)
+   {
+      return 0;
    }
 
    array = (char**)malloc(sizeof(char*) * counter);
@@ -121,7 +144,7 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
       }
    }
 
-   for (int i = 0; i < counter; i++)
+   for (int i = 0; i + 1 < counter; i += 2)
    {
       if (pgagroal_strcmp(array[i], "user"))
       {
@@ -129,6 +152,7 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
          un = calloc(1, size);
          memcpy(un, array[i + 1], size);
 
+         free(*username);
          *username = un;
       }
       else if (pgagroal_strcmp(array[i], "database"))
@@ -137,6 +161,7 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
          db = calloc(1, size);
          memcpy(db, array[i + 1], size);
 
+         free(*database);
          *database = db;
       }
       else if (pgagroal_strcmp(array[i], "application_name"))
@@ -145,11 +170,12 @@ pgagroal_extract_username_database(struct message* msg, char** username, char** 
          an = calloc(1, size);
          memcpy(an, array[i + 1], size);
 
+         free(*appname);
          *appname = an;
       }
    }
 
-   if (*database == NULL)
+   if (*database == NULL && *username != NULL)
    {
       *database = strdup(*username);
    }
