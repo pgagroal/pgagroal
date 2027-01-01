@@ -88,10 +88,12 @@ ping
   With JSON output, the response includes per-server Host, Port, Status, Primary, and **Behind** on standbys.
 
 enable [database]
-  Enable the specified database, or all databases if not specified
+  Enable the specified database, or all databases if not specified.
+  A database and its aliases are enabled together
 
 disable [database]
-  Disable the specified database, or all databases if not specified
+  Disable the specified database, or all databases if not specified.
+  A database and its aliases are disabled together
 
 shutdown [mode]
   Stops pgagroal pooler. The [mode] can be:

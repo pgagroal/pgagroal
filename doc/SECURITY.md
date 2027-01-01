@@ -111,12 +111,13 @@ legacy_db                          legacyuser 8     3    1
 ### Implementation Details
 
 - The alias mapping is stored in the configuration structure ([`struct configuration`](../src/include/pgagroal.h))
-- Alias resolution is performed by the [`resolve_database_alias`](../src/libpgagroal/security.c) and [`resolve_database_name`](../src/libpgagroal/pool.c) functions
+- Alias resolution is performed by the [`pgagroal_resolve_database_alias`](../src/libpgagroal/security.c) and [`resolve_database_name`](../src/libpgagroal/pool.c) functions
 - When a client connects, the alias is resolved to the real database name before:
   - Creating a new backend connection (unpooled)
   - Matching an existing connection in the pool (pooled)
   - Performing authentication queries (if enabled)
-  - HBA (Host-Based Authentication) checking
+  - HBA (Host-Based Authentication) checking, including `hostssl` entries
+  - Checking if the database is disabled
 - The pool logic ensures that connections established with the real database name can be reused by clients connecting with any of its aliases
 
 ### Example Flow

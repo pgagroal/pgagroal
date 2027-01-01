@@ -119,6 +119,24 @@ bool
 pgagroal_is_allowed_address(char* address, char* entry);
 
 /**
+ * Does a hostssl entry in pgagroal_hba.conf cover the user and the database
+ * @param username The user name
+ * @param database The database name, or one of its aliases
+ * @return True if TLS is required, otherwise false
+ */
+bool
+pgagroal_is_tls_user(char* username, char* database);
+
+/**
+ * Resolve a database alias to the real database name
+ * @param username The user name, or NULL to look at the entries of all users
+ * @param database The database name, or one of its aliases
+ * @return The real database name, or database if it isn't an alias. Must not be freed
+ */
+char*
+pgagroal_resolve_database_alias(char* username, char* database);
+
+/**
  * Is the TLS configuration valid
  * @return 0 upon success, otherwise 1
  */

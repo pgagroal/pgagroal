@@ -138,7 +138,6 @@ static int server_signature(char* password, char* salt, int salt_length, int ite
                             char* client_final_message_wo_proof, size_t client_final_message_wo_proof_length,
                             unsigned char** result, size_t* result_length);
 
-static bool is_tls_user(char* username, char* database);
 static int establish_client_tls_connection(int server, int fd, SSL** ssl);
 static int create_client_tls_connection(int fd, SSL** ssl, char* tls_key_file, char* tls_cert_file, char* tls_ca_file, char* tls_crl_file);
 
@@ -147,7 +146,6 @@ static int auth_query_get_connection(char* username, char* password, char* datab
 
 static int auth_query_get_password(int socket, SSL* server_ssl, char* username, char* database, char** password);
 static int auth_query_client_scram256(SSL* c_ssl, int client_fd, char* username, char* shadow, int slot);
-static char* resolve_database_alias(char* username, char* database);
 
 int
 pgagroal_authenticate(int client_fd, char* address, int* slot, SSL** client_ssl, SSL** server_ssl)
@@ -341,7 +339,7 @@ pgagroal_authenticate(int client_fd, char* address, int* slot, SSL** client_ssl,
       pgagroal_extract_username_database(request_msg, &username, &database, &appname);
 
       /* TLS scenario */
-      if (is_tls_user(username, database) && c_ssl == NULL)
+      if (pgagroal_is_tls_user(username, database) && c_ssl == NULL)
       {
          pgagroal_log_debug("authenticate: tls: %s / %s / %s", username, database, address);
          pgagroal_write_connection_refused(c_ssl, client_fd);
@@ -582,7 +580,7 @@ pgagroal_prefill_auth(char* username, char* password, char* database, int* slot,
       goto error;
    }
    server_fd = config->connections[*slot].fd;
-   real_database = resolve_database_alias(username, database);
+   real_database = pgagroal_resolve_database_alias(username, database);
 
    status = pgagroal_create_startup_message(username, real_database, &startup_msg);
    if (status != MESSAGE_STATUS_OK)
@@ -782,7 +780,7 @@ pgagroal_remote_management_auth(int client_fd, char* address, SSL** client_ssl)
       }
 
       /* TLS scenario */
-      if (is_tls_user(username, "admin") && c_ssl == NULL)
+      if (pgagroal_is_tls_user(username, "admin") && c_ssl == NULL)
       {
          pgagroal_log_debug("remote_management_auth: tls: %s / admin / %s", username, address);
          pgagroal_write_connection_refused(c_ssl, client_fd);
@@ -1462,7 +1460,7 @@ use_pooled_connection(SSL* c_ssl, int client_fd, int slot, char* username, char*
    struct message* msg = NULL;
    char* password = NULL;
 
-   database = resolve_database_alias(username, database);
+   database = pgagroal_resolve_database_alias(username, database);
 
    config = (struct main_configuration*)shmem;
 
@@ -1687,7 +1685,7 @@ use_unpooled_connection(struct message* request_msg, SSL* c_ssl, int client_fd, 
    pgagroal_extract_username_database(request_msg, &client_username, &client_database, &client_appname);
 
    // Resolve database alias to real database name
-   real_database = resolve_database_alias(client_username, client_database);
+   real_database = pgagroal_resolve_database_alias(client_username, client_database);
 
    // Store the extracted values in the connection slot
    if (client_username != NULL)
@@ -3495,9 +3493,12 @@ is_disabled(char* database)
       return true;
    }
 
+   /* A database and its aliases are disabled as one group, for all users */
+   database = pgagroal_resolve_database_alias(NULL, database);
+
    for (int i = 0; i < NUMBER_OF_DISABLED; i++)
    {
-      if (pgagroal_strcmp(config->disabled[i], database))
+      if (pgagroal_strcmp(pgagroal_resolve_database_alias(NULL, config->disabled[i]), database))
       {
          return true;
       }
@@ -4772,8 +4773,8 @@ error:
    return 1;
 }
 
-static bool
-is_tls_user(char* username, char* database)
+bool
+pgagroal_is_tls_user(char* username, char* database)
 {
    struct main_configuration* config;
 
@@ -4781,7 +4782,7 @@ is_tls_user(char* username, char* database)
 
    for (int i = 0; i < config->number_of_hbas; i++)
    {
-      if ((pgagroal_strcmp(database, config->hbas[i].database) || pgagroal_strcmp("all", config->hbas[i].database)) &&
+      if (is_allowed_database(database, config->hbas[i].database) &&
           (pgagroal_strcmp(username, config->hbas[i].username) || pgagroal_strcmp("all", config->hbas[i].username)))
       {
          if (pgagroal_strcmp("hostssl", config->hbas[i].type))
@@ -6153,15 +6154,15 @@ pgagroal_is_cert_authorized(const char* cert_identity, const char* requested_use
    return false;
 }
 
-static char*
-resolve_database_alias(char* username, char* database)
+char*
+pgagroal_resolve_database_alias(char* username, char* database)
 {
    struct main_configuration* config = (struct main_configuration*)shmem;
 
    // Find the best rule for this user/database combination
    for (int i = 0; i < config->number_of_limits; i++)
    {
-      bool username_match = (pgagroal_strcmp("all", config->limits[i].username) || pgagroal_strcmp(username, config->limits[i].username));
+      bool username_match = (username == NULL || pgagroal_strcmp("all", config->limits[i].username) || pgagroal_strcmp(username, config->limits[i].username));
 
       if (username_match)
       {

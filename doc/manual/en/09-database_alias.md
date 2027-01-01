@@ -260,6 +260,18 @@ Database aliases are part of the limit configuration and can be managed through 
 pgagroal-cli conf reload
 ```
 
+A database and its aliases are enabled and disabled as one group. It doesn't matter which of the names is used:
+
+```sh
+# Disable mydb and all of its aliases
+pgagroal-cli disable alias1
+
+# Enable mydb and all of its aliases
+pgagroal-cli enable mydb
+```
+
+A `hostssl` entry in `pgagroal_hba.conf` for the real database name also applies to its aliases.
+
 ## Connection pooling
 
 When using aliases, [**pgagroal**][pgagroal] ensures efficient connection reuse:

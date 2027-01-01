@@ -1808,14 +1808,23 @@ accept_mgt_cb(struct io_watcher* watcher)
       else
       {
          bool found = false;
-         for (int i = 0; !found && i < NUMBER_OF_DISABLED; i++)
+
+         database = pgagroal_resolve_database_alias(NULL, database);
+
+         /* The database can be there more than once */
+         for (int i = 0; i < NUMBER_OF_DISABLED; i++)
          {
             struct json* js = NULL;
 
-            if (pgagroal_strcmp(config->disabled[i], database))
+            if (!pgagroal_strcmp(pgagroal_resolve_database_alias(NULL, config->disabled[i]), database))
             {
-               memset(&config->disabled[i], 0, MAX_DATABASE_LENGTH);
+               continue;
+            }
 
+            memset(&config->disabled[i], 0, MAX_DATABASE_LENGTH);
+
+            if (!found)
+            {
                pgagroal_json_create(&js);
 
                pgagroal_json_put(js, MANAGEMENT_ARGUMENT_DATABASE, (uintptr_t)database, ValueString);
@@ -1871,6 +1880,9 @@ accept_mgt_cb(struct io_watcher* watcher)
       else
       {
          bool inserted = false;
+
+         database = pgagroal_resolve_database_alias(NULL, database);
+
          for (int i = 0; !inserted && i < NUMBER_OF_DISABLED; i++)
          {
             struct json* js = NULL;

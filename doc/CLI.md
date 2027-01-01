@@ -120,6 +120,8 @@ With **JSON** output (`-F json` / `--format json`), the response includes a **`S
 ### enable
 Enables a database (or all databases).
 
+A database and its aliases are one group: the name of the database, or any of its aliases, enables all of them.
+
 Command
 
 ```
@@ -134,6 +136,8 @@ pgagroal-cli enable
 
 ### disable
 Disables a database (or all databases).
+
+A database and its aliases are one group: the name of the database, or any of its aliases, disables all of them.
 
 Command
 
