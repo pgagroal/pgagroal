@@ -206,7 +206,9 @@ int
 pgagroal_tls_socket_handshake(struct tls* tls, int fd);
 
 /**
- * Read decrypted application data over a blocking socket, pumping ciphertext as needed
+ * Read decrypted application data over a blocking socket, pumping ciphertext as needed.
+ * Returns every complete record that is buffered. A close or an error after some data
+ * is reported by the next call
  * @param tls The context
  * @param fd The connected socket descriptor
  * @param buf The destination buffer

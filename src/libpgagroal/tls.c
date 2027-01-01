@@ -469,10 +469,14 @@ socket_fill(struct tls* tls, int fd)
    return pgagroal_tls_feed(tls, buf, (size_t)n, NULL);
 }
 
-/* Owned-mode read: frame one TLS record off the socket and decrypt it ourselves. */
+/* Owned-mode read: frame TLS records off the socket and decrypt them ourselves.
+ * Returns every complete record that is buffered, since the socket doesn't become
+ * readable again for data that has already been read from it. */
 static int
 owned_read(struct tls* tls, int fd, void* buf, size_t cap, size_t* nread)
 {
+   size_t produced = 0;
+
    for (;;)
    {
       if (tls->rbuf_len >= 5)
@@ -482,15 +486,31 @@ owned_read(struct tls* tls, int fd, void* buf, size_t cap, size_t* nread)
 
          if (total > sizeof(tls->rbuf))
          {
-            return PGAGROAL_TLS_ERROR;
+            return produced > 0 ? PGAGROAL_TLS_OK : PGAGROAL_TLS_ERROR;
          }
-         if (tls->rbuf_len >= total)
+         if (tls->rbuf_len >= total && (produced == 0 || cap - produced >= body))
          {
-            int rc = pgagroal_tls_record_open(&tls->record, tls->rbuf, total, buf, cap, nread);
+            size_t n = 0;
+            int rc = pgagroal_tls_record_open(&tls->record, tls->rbuf, total, (unsigned char*)buf + produced, cap - produced, &n);
+            if (rc != PGAGROAL_TLS_OK)
+            {
+               /* Hand over what came before it; the record stays, so the next read fails */
+               return produced > 0 ? PGAGROAL_TLS_OK : rc;
+            }
             memmove(tls->rbuf, tls->rbuf + total, tls->rbuf_len - total);
             tls->rbuf_len -= total;
-            return rc;
+            produced += n;
+            if (nread != NULL)
+            {
+               *nread = produced;
+            }
+            continue;
          }
+      }
+
+      if (produced > 0)
+      {
+         return PGAGROAL_TLS_OK;
       }
 
       {
@@ -585,6 +605,8 @@ pgagroal_tls_socket_handshake(struct tls* tls, int fd)
 int
 pgagroal_tls_socket_read(struct tls* tls, int fd, void* buf, size_t cap, size_t* nread)
 {
+   size_t produced = 0;
+
    if (nread != NULL)
    {
       *nread = 0;
@@ -600,11 +622,31 @@ pgagroal_tls_socket_read(struct tls* tls, int fd, void* buf, size_t cap, size_t*
       return owned_read(tls, fd, buf, cap, nread);
    }
 
+   /* Return every complete record that is buffered, since the socket doesn't become
+    * readable again for data that has already been read from it */
    for (;;)
    {
-      int rc = pgagroal_tls_read(tls, buf, cap, nread);
+      size_t n = 0;
+      int rc = pgagroal_tls_read(tls, (unsigned char*)buf + produced, cap - produced, &n);
 
-      if (rc == PGAGROAL_TLS_OK || rc == PGAGROAL_TLS_CLOSED)
+      if (rc == PGAGROAL_TLS_OK)
+      {
+         produced += n;
+         if (nread != NULL)
+         {
+            *nread = produced;
+         }
+         if (n > 0 && produced < cap)
+         {
+            continue;
+         }
+         return PGAGROAL_TLS_OK;
+      }
+      if (produced > 0)
+      {
+         return PGAGROAL_TLS_OK;
+      }
+      if (rc == PGAGROAL_TLS_CLOSED)
       {
          return rc;
       }
@@ -1220,7 +1262,7 @@ pgagroal_tls_record_seal(struct tls_record* record, const unsigned char* plainte
    size_t key_len;
    const char* hash;
    unsigned char nonce[12];
-   unsigned char inner[16384];
+   unsigned char inner[16384 + 1]; /* a full record, and its content type */
    size_t inner_len;
    size_t record_len;
 
@@ -1281,7 +1323,7 @@ pgagroal_tls_record_open(struct tls_record* record, const unsigned char* rec, si
    size_t key_len;
    const char* hash;
    unsigned char nonce[12];
-   unsigned char inner[16384];
+   unsigned char inner[16384 + 1]; /* a full record, and its content type */
    int inner_len = 0;
    size_t body_len;
    size_t ct_len;

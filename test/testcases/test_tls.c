@@ -549,6 +549,31 @@ cleanup:
    MCTF_FINISH();
 }
 
+// A record carrying the largest allowed plaintext, 16384 bytes, round trips
+MCTF_TEST(test_pgagroal_tls_record_full_size)
+{
+   unsigned char secret[32];
+   struct tls_record snd, rcv;
+   static unsigned char rec[PGAGROAL_TLS_RECORD_MAX];
+   static unsigned char pt[16384];
+   static unsigned char out[16384];
+   size_t rlen = 0;
+   size_t plen = 0;
+
+   RAND_bytes(secret, sizeof(secret));
+   RAND_bytes(pt, sizeof(pt));
+   record_mk_pair(&snd, &rcv, PGAGROAL_TLS_AEAD_AES_128_GCM, secret, 32);
+
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_record_seal(&snd, pt, sizeof(pt), rec, sizeof(rec), &rlen),
+                      PGAGROAL_TLS_OK, cleanup, "seal a full record");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_record_open(&rcv, rec, rlen, out, sizeof(out), &plen),
+                      PGAGROAL_TLS_OK, cleanup, "open a full record");
+   MCTF_ASSERT(plen == sizeof(pt) && memcmp(out, pt, sizeof(pt)) == 0, cleanup, "full record round trip");
+
+cleanup:
+   MCTF_FINISH();
+}
+
 // Export/import preserves the sequence state so the stream continues across a move
 MCTF_TEST(test_pgagroal_tls_record_serialize)
 {
@@ -834,6 +859,93 @@ MCTF_TEST(test_pgagroal_tls_owned_io)
    MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_write(c, sv[1], "pong", 4), PGAGROAL_TLS_OK, cleanup, "owned write c->s");
    MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_read(s, sv[0], out, sizeof(out), &n), PGAGROAL_TLS_OK, cleanup, "owned read s");
    MCTF_ASSERT(n == 4 && memcmp(out, "pong", 4) == 0, cleanup, "c->s via owned layer");
+
+cleanup:
+   pgagroal_tls_free(s);
+   pgagroal_tls_free(c);
+   if (sv[0] >= 0)
+   {
+      close(sv[0]);
+   }
+   if (sv[1] >= 0)
+   {
+      close(sv[1]);
+   }
+   if (sctx != NULL)
+   {
+      SSL_CTX_free(sctx);
+   }
+   if (cctx != NULL)
+   {
+      SSL_CTX_free(cctx);
+   }
+   MCTF_FINISH();
+}
+
+// Records that arrive together are all returned: nothing stays behind that the event loop can not see
+MCTF_TEST(test_pgagroal_tls_buffered_records)
+{
+   SSL_CTX* sctx = NULL;
+   SSL_CTX* cctx = NULL;
+   struct tls* s = NULL;
+   struct tls* c = NULL;
+   int sv[2] = {-1, -1};
+   static unsigned char out[65536];
+   unsigned char wire[4096];
+   size_t wlen = 0;
+   size_t n = 0;
+   int i;
+
+   sctx = tls_test_server_ctx_tls13();
+   cctx = tls_test_client_ctx_tls13();
+   MCTF_ASSERT_PTR_NONNULL(sctx, cleanup, "server ctx");
+   MCTF_ASSERT_PTR_NONNULL(cctx, cleanup, "client ctx");
+
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_create(sctx, true, &s), PGAGROAL_TLS_OK, cleanup, "server create");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_create(cctx, false, &c), PGAGROAL_TLS_OK, cleanup, "client create");
+
+   for (i = 0; i < 32; i++)
+   {
+      pgagroal_tls_handshake(c);
+      pgagroal_tls_handshake(s);
+      tls_test_transfer(c, s);
+      tls_test_transfer(s, c);
+      if (s->handshake_complete && c->handshake_complete)
+      {
+         break;
+      }
+   }
+   MCTF_ASSERT(s->handshake_complete && c->handshake_complete, cleanup, "handshake complete");
+
+   MCTF_ASSERT_INT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0, cleanup, "socketpair");
+
+   /* OpenSSL-backed: two records in one read */
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_write(s, "one", 3, &n), PGAGROAL_TLS_OK, cleanup, "write one");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_write(s, "two", 3, &n), PGAGROAL_TLS_OK, cleanup, "write two");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_drain(s, wire, sizeof(wire), &wlen), PGAGROAL_TLS_OK, cleanup, "drain");
+   MCTF_ASSERT_INT_EQ((int)write(sv[0], wire, wlen), (int)wlen, cleanup, "send both records");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_read(c, sv[1], out, sizeof(out), &n), PGAGROAL_TLS_OK, cleanup, "read");
+   MCTF_ASSERT(n == 6 && memcmp(out, "onetwo", 6) == 0, cleanup, "both records from OpenSSL");
+
+   /* Our own record layer: two records in one read, on a new pair of sequence numbers */
+   memset(&s->record, 0, sizeof(s->record));
+   memset(&c->record, 0, sizeof(c->record));
+   record_mk_pair(&s->record, &c->record, PGAGROAL_TLS_AEAD_AES_128_GCM, (const unsigned char*)"0123456789abcdef0123456789abcdef", 32);
+   s->owned = true;
+   c->owned = true;
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_write(s, sv[0], "one", 3), PGAGROAL_TLS_OK, cleanup, "owned write one");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_write(s, sv[0], "two", 3), PGAGROAL_TLS_OK, cleanup, "owned write two");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_read(c, sv[1], out, sizeof(out), &n), PGAGROAL_TLS_OK, cleanup, "owned read");
+   MCTF_ASSERT(n == 6 && memcmp(out, "onetwo", 6) == 0, cleanup, "both records from the owned layer");
+
+   /* A record that can't be opened doesn't discard the data before it */
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_write(s, sv[0], "one", 3), PGAGROAL_TLS_OK, cleanup, "owned write before a bad record");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_record_seal(&s->record, (const unsigned char*)"two", 3, wire, sizeof(wire), &wlen), PGAGROAL_TLS_OK, cleanup, "seal");
+   wire[wlen - 1] ^= 0xff;
+   MCTF_ASSERT_INT_EQ((int)write(sv[0], wire, wlen), (int)wlen, cleanup, "send a bad record");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_read(c, sv[1], out, sizeof(out), &n), PGAGROAL_TLS_OK, cleanup, "read before the bad record");
+   MCTF_ASSERT(n == 3 && memcmp(out, "one", 3) == 0, cleanup, "data before the bad record");
+   MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_read(c, sv[1], out, sizeof(out), &n), PGAGROAL_TLS_ERROR, cleanup, "bad record");
 
 cleanup:
    pgagroal_tls_free(s);
