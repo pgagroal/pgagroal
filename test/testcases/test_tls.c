@@ -28,6 +28,7 @@
 
 #include <mctf.h>
 #include <tls.h>
+#include <message.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -795,6 +796,8 @@ MCTF_TEST(test_pgagroal_tls_owned_io)
    unsigned char out[256];
    size_t n = 0;
    int i;
+   pid_t pid = -1;
+   struct message* msg = NULL;
 
    sctx = tls_test_server_ctx_tls13();
    cctx = tls_test_client_ctx_tls13();
@@ -835,7 +838,24 @@ MCTF_TEST(test_pgagroal_tls_owned_io)
    MCTF_ASSERT_INT_EQ(pgagroal_tls_socket_read(s, sv[0], out, sizeof(out), &n), PGAGROAL_TLS_OK, cleanup, "owned read s");
    MCTF_ASSERT(n == 4 && memcmp(out, "pong", 4) == 0, cleanup, "c->s via owned layer");
 
+   /* a message that comes in two records is read completely */
+   pid = fork();
+   MCTF_ASSERT(pid >= 0, cleanup, "fork");
+   if (pid == 0)
+   {
+      pgagroal_tls_socket_write(s, sv[0], "R\0\0", 3);
+      usleep(50 * 1000);
+      pgagroal_tls_socket_write(s, sv[0], "\0\10abcd", 6);
+      _exit(0);
+   }
+   MCTF_ASSERT_INT_EQ(pgagroal_read_complete_message(c->ssl, sv[1], &msg), MESSAGE_STATUS_OK, cleanup, "message in two records");
+   MCTF_ASSERT(msg->length == 9 && memcmp((char*)msg->data + 5, "abcd", 4) == 0, cleanup, "complete message");
+
 cleanup:
+   if (pid > 0)
+   {
+      waitpid(pid, NULL, 0);
+   }
    pgagroal_tls_free(s);
    pgagroal_tls_free(c);
    if (sv[0] >= 0)

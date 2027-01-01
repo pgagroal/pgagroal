@@ -68,10 +68,26 @@ static int
 read_append(SSL* ssl, int socket, struct message* m, size_t needed)
 {
    ssize_t numbytes;
+   struct tls* t = ssl != NULL ? pgagroal_tls_from_ssl(ssl) : NULL;
 
    while ((size_t)m->length < needed)
    {
-      if (ssl != NULL)
+      if (t != NULL)
+      {
+         size_t nread = 0;
+         int rc = pgagroal_tls_socket_read(t, t->fd, m->data + m->length, MESSAGE_PARSE_BUFFER_SIZE - m->length, &nread);
+
+         if (rc == PGAGROAL_TLS_CLOSED)
+         {
+            return MESSAGE_STATUS_ZERO;
+         }
+         if (rc != PGAGROAL_TLS_OK)
+         {
+            return MESSAGE_STATUS_ERROR;
+         }
+         numbytes = (ssize_t)nread;
+      }
+      else if (ssl != NULL)
       {
          numbytes = SSL_read(ssl, m->data + m->length, MESSAGE_PARSE_BUFFER_SIZE - m->length);
 
