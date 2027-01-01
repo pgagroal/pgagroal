@@ -45,7 +45,7 @@ set(container FALSE)
 #
 # Enable LLVM coverage when running tests with Clang
 #
-if (check AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+if (check AND CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT ${CMAKE_SYSTEM_NAME} STREQUAL "NetBSD")
   message(STATUS "LLVM coverage enabled")
 
   add_compile_options(
