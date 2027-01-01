@@ -211,6 +211,9 @@ With the `details` subcommand, a more verbose output is printed with a detail ab
 
 For each configured PostgreSQL server, **`status`** and **`status details`** include the same connectivity summary as **`ping`** (host, port, running/down, primary vs standby, and **`Behind`** on standbys—see [ping](#ping)).
 
+**Note:** In the JSON output, the `SlotName` key of each entry under `Standbys`
+has been renamed to `ReplicationSlotName`. Update any scripts that read the old key.
+
 Example
 
 ```
