@@ -39,6 +39,7 @@ extern "C" {
 #include <stdio.h>
 
 #define MIGRATION_SOURCE_PGBOUNCER  1
+#define MIGRATION_SOURCE_PGPOOL     2
 
 #define MIGRATION_MAX_SETTINGS      64
 #define MIGRATION_VALUE_LENGTH      1024
@@ -55,6 +56,17 @@ struct migration_setting
 {
    char key[MISC_LENGTH];              /**< The pgagroal key */
    char value[MIGRATION_VALUE_LENGTH]; /**< The value */
+};
+
+/** @struct migration_server
+ * A server section of pgagroal.conf
+ */
+struct migration_server
+{
+   char name[MISC_LENGTH]; /**< The section name */
+   char host[MISC_LENGTH]; /**< The host, or a Unix socket directory */
+   int port;               /**< The port */
+   bool primary;           /**< Write primary = on */
 };
 
 /** @struct migration_limit
@@ -99,8 +111,8 @@ struct migration
 {
    struct migration_setting settings[MIGRATION_MAX_SETTINGS]; /**< The [pgagroal] section */
    int number_of_settings;                                    /**< The number of settings */
-   char server_host[MISC_LENGTH];                             /**< The host of the [primary] server */
-   int server_port;                                           /**< The port of the [primary] server */
+   struct migration_server servers[NUMBER_OF_SERVERS];        /**< The servers */
+   int number_of_servers;                                     /**< The number of servers */
    struct migration_limit limits[NUMBER_OF_LIMITS];           /**< The limit rules */
    int number_of_limits;                                      /**< The number of limit rules */
    struct migration_hba hbas[NUMBER_OF_HBAS];                 /**< The HBA rules */
@@ -189,6 +201,18 @@ struct migration_limit*
 pgagroal_migration_add_limit(struct migration* migration, char* database, char* username, int max_size);
 
 /**
+ * Add a server
+ * @param migration The migration
+ * @param name The section name
+ * @param host The host, or a Unix socket directory
+ * @param port The port
+ * @param primary Write primary = on
+ * @return 0 upon success, otherwise 1
+ */
+int
+pgagroal_migration_add_server(struct migration* migration, char* name, char* host, int port, bool primary);
+
+/**
  * Add an HBA rule
  * @param migration The migration
  * @param type The type
@@ -204,7 +228,8 @@ pgagroal_migration_add_hba(struct migration* migration, char* type, char* databa
 /**
  * Write pgagroal.conf, pgagroal_hba.conf and pgagroal_databases.conf into a
  * directory. The files are written next to the targets, read back with
- * pgagroal's readers, and only then renamed into place.
+ * pgagroal's readers and checked with its validation, and only then renamed
+ * into place.
  * @param migration The migration
  * @param directory The directory
  * @param force Overwrite existing files
@@ -229,6 +254,15 @@ pgagroal_migration_report(struct migration* migration, FILE* out);
  */
 int
 pgagroal_migration_pgbouncer(char* path, struct migration* migration);
+
+/**
+ * Translate a pgpool-II configuration
+ * @param path The pgpool.conf file
+ * @param migration The migration
+ * @return 0 upon success, otherwise 1
+ */
+int
+pgagroal_migration_pgpool(char* path, struct migration* migration);
 
 #ifdef __cplusplus
 }

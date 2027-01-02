@@ -29,6 +29,7 @@
 /* pgagroal */
 #include <pgagroal.h>
 #include <configuration.h>
+#include <logging.h>
 #include <migration.h>
 #include <utils.h>
 
@@ -57,6 +58,7 @@ static int resolve_include(char* name, char* parent, char* result, size_t size);
 static int write_conf(struct migration* migration, char* path);
 static int write_hba(struct migration* migration, char* path);
 static int write_limits(struct migration* migration, char* path);
+static int validate(struct main_configuration* config);
 static int check(struct migration* migration, char* conf, char* hba, char* limit);
 static int finish(FILE* file, char* path);
 
@@ -198,6 +200,27 @@ pgagroal_migration_add_limit(struct migration* migration, char* database, char* 
    limit->max_size = max_size;
 
    return limit;
+}
+
+int
+pgagroal_migration_add_server(struct migration* migration, char* name, char* host, int port, bool primary)
+{
+   struct migration_server* server = NULL;
+
+   if (migration->number_of_servers >= NUMBER_OF_SERVERS ||
+       strlen(name) >= MISC_LENGTH || strlen(host) >= MISC_LENGTH)
+   {
+      return 1;
+   }
+
+   server = &migration->servers[migration->number_of_servers++];
+   memset(server, 0, sizeof(struct migration_server));
+   memcpy(server->name, name, strlen(name));
+   memcpy(server->host, host, strlen(host));
+   server->port = port;
+   server->primary = primary;
+
+   return 0;
 }
 
 int
@@ -559,10 +582,17 @@ write_conf(struct migration* migration, char* path)
       }
    }
 
-   fprintf(file, "\n");
-   fprintf(file, "[primary]\n");
-   fprintf(file, "host = %s\n", migration->server_host);
-   fprintf(file, "port = %d\n", migration->server_port);
+   for (int i = 0; i < migration->number_of_servers; i++)
+   {
+      fprintf(file, "\n");
+      fprintf(file, "[%s]\n", migration->servers[i].name);
+      fprintf(file, "host = %s\n", migration->servers[i].host);
+      fprintf(file, "port = %d\n", migration->servers[i].port);
+      if (migration->servers[i].primary)
+      {
+         fprintf(file, "primary = on\n");
+      }
+   }
 
    return finish(file, path);
 }
@@ -631,6 +661,29 @@ write_limits(struct migration* migration, char* path)
    return finish(file, path);
 }
 
+/*
+ * Run pgagroal's own validation on a configuration read back from the
+ * generated files. It logs (and sets the pidfile) through the global shmem,
+ * so point that at the configuration while it runs, with only fatal messages
+ * printed so the user sees why a file is rejected.
+ */
+static int
+validate(struct main_configuration* config)
+{
+   void* saved = shmem;
+   int ret;
+
+   config->common.log_type = PGAGROAL_LOGGING_TYPE_CONSOLE;
+   config->common.log_level = PGAGROAL_LOGGING_LEVEL_FATAL;
+
+   shmem = config;
+   /* true: unix_socket_dir is a directory on the target host, it needn't exist here */
+   ret = pgagroal_validate_configuration(config, true, false);
+   shmem = saved;
+
+   return ret;
+}
+
 static int
 check(struct migration* migration, char* conf, char* hba, char* limit)
 {
@@ -652,9 +705,9 @@ check(struct migration* migration, char* conf, char* hba, char* limit)
       goto done;
    }
 
-   if (config->number_of_servers != 1)
+   if (config->number_of_servers != migration->number_of_servers)
    {
-      warnx("The generated %s has %d servers, expected 1", CONF_FILE, config->number_of_servers);
+      warnx("The generated %s has %d servers, expected %d", CONF_FILE, config->number_of_servers, migration->number_of_servers);
       goto done;
    }
 
@@ -671,6 +724,12 @@ check(struct migration* migration, char* conf, char* hba, char* limit)
        pgagroal_validate_limit_configuration(config))
    {
       warnx("pgagroal can't read the generated %s", LIMIT_FILE);
+      goto done;
+   }
+
+   if (validate(config))
+   {
+      warnx("pgagroal doesn't accept the generated %s", CONF_FILE);
       goto done;
    }
 
