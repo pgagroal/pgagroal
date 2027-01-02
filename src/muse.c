@@ -58,9 +58,11 @@ usage(void)
 
    printf("Usage:\n");
    printf("  pgagroal-muse [ OPTIONS ] --pgbouncer FILE\n");
+   printf("  pgagroal-muse [ OPTIONS ] --pgpool FILE\n");
    printf("\n");
    printf("Options:\n");
    printf("  -b, --pgbouncer FILE     Read the pgbouncer configuration (pgbouncer.ini)\n");
+   printf("  -p, --pgpool FILE        Read the pgpool-II configuration (pgpool.conf, and pool_hba.conf next to it)\n");
    printf("  -o, --output DIR         Write the pgagroal configuration into DIR (default: .)\n");
    printf("  -F, --force              Overwrite existing files\n");
    printf("  -d, --dry-run            Only print the report, don't write anything\n");
@@ -75,6 +77,7 @@ int
 main(int argc, char** argv)
 {
    char* pgbouncer = NULL;
+   char* pgpool = NULL;
    char* output = ".";
    bool force = false;
    bool dry_run = false;
@@ -87,6 +90,7 @@ main(int argc, char** argv)
       static struct option long_options[] =
          {
             {"pgbouncer", required_argument, 0, 'b'},
+            {"pgpool", required_argument, 0, 'p'},
             {"output", required_argument, 0, 'o'},
             {"force", no_argument, 0, 'F'},
             {"dry-run", no_argument, 0, 'd'},
@@ -94,7 +98,7 @@ main(int argc, char** argv)
             {"help", no_argument, 0, '?'},
             {0, 0, 0, 0}};
 
-      c = getopt_long(argc, argv, "b:o:FdV?",
+      c = getopt_long(argc, argv, "b:p:o:FdV?",
                       long_options, &option_index);
 
       if (c == -1)
@@ -106,6 +110,9 @@ main(int argc, char** argv)
       {
          case 'b':
             pgbouncer = optarg;
+            break;
+         case 'p':
+            pgpool = optarg;
             break;
          case 'o':
             output = optarg;
@@ -133,7 +140,8 @@ main(int argc, char** argv)
       errx(1, "pgagroal-muse: Using the root account is not allowed");
    }
 
-   if (pgbouncer == NULL || optind < argc)
+   /* Exactly one source */
+   if ((pgbouncer == NULL) == (pgpool == NULL) || optind < argc)
    {
       usage();
       exit(1);
@@ -144,9 +152,10 @@ main(int argc, char** argv)
       errx(1, "pgagroal-muse: Out of memory");
    }
 
-   if (pgagroal_migration_pgbouncer(pgbouncer, migration))
+   if (pgbouncer != NULL ? pgagroal_migration_pgbouncer(pgbouncer, migration)
+                         : pgagroal_migration_pgpool(pgpool, migration))
    {
-      warnx("Could not convert %s", pgbouncer);
+      warnx("Could not convert %s", pgbouncer != NULL ? pgbouncer : pgpool);
       goto error;
    }
 

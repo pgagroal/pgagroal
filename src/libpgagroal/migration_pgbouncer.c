@@ -970,8 +970,11 @@ convert_server(struct pgbouncer* pgb)
       }
    }
 
-   memcpy(m->server_host, host, strlen(host) + 1);
-   m->server_port = port;
+   if (pgagroal_migration_add_server(m, "primary", host, port, false))
+   {
+      warnx("[databases] The server host is too long: %s", host);
+      return 1;
+   }
 
    pgagroal_migration_message(m, MIGRATION_MESSAGE_CONVERTED, "[databases] host = %s port = %d -> [primary] host = %s, port = %d", host, port, host, port);
 
