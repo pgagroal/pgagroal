@@ -32,10 +32,14 @@
 #include <shmem.h>
 #include <tsclient.h>
 #include <mctf.h>
+#include <pipeline.h>
 
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int
 build_test_conf_path(const char* subdir, char* path, size_t path_size)
@@ -95,6 +99,71 @@ MCTF_TEST(test_server_validation_duplicate_server_name)
                "read_configuration should fail for duplicate server names");
 
 cleanup:
+   MCTF_FINISH();
+}
+
+// unix_socket_dir too long for the per-worker socket of the transaction pipeline
+MCTF_TEST(test_startup_validation_unix_socket_dir_too_long)
+{
+   struct main_configuration config;
+   char path[MAX_PATH];
+   char dir[MAX_PATH];
+   bool created = false;
+   int ret;
+
+   memset(&config, 0, sizeof(struct main_configuration));
+   pgagroal_init_configuration(&config);
+
+   MCTF_ASSERT(build_test_conf_path("10", path, sizeof(path)) == 0,
+               cleanup, "Failed to build config path");
+
+   ret = pgagroal_read_configuration(&config, path, false);
+   MCTF_ASSERT_INT_EQ(ret, 0, cleanup, "pgagroal_read_configuration should succeed");
+
+   /* 84 characters: too long for <dir>/.s.pgagroal.<pid>.<port>, but fits <dir>/.s.pgagroal.tu.<port> */
+   memset(dir, 0, sizeof(dir));
+   memcpy(dir, "/tmp/", 5);
+   memset(dir + 5, 'a', 79);
+   MCTF_ASSERT(mkdir(dir, S_IRWXU) == 0 || errno == EEXIST, cleanup, "Failed to create test directory");
+   created = true;
+
+   /* A valid transaction setup: one user, one limit and no unknown users */
+   config.number_of_users = 1;
+   memcpy(config.users[0].username, "user", 4);
+   memcpy(config.users[0].password, "password", 8);
+   config.allow_unknown_users = false;
+
+   config.number_of_limits = 1;
+   memcpy(config.limits[0].database, "all", 3);
+   memcpy(config.limits[0].username, "all", 3);
+   config.limits[0].max_size = 1;
+   config.limits[0].initial_size = 1;
+   config.limits[0].min_size = 1;
+
+   memset(config.unix_socket_dir, 0, MISC_LENGTH);
+   memcpy(config.unix_socket_dir, dir, strlen(dir));
+
+   config.pipeline = PIPELINE_TRANSACTION;
+   ret = pgagroal_validate_configuration(&config, false, true);
+   MCTF_ASSERT(ret != 0, cleanup, "transaction pipeline should refuse a unix_socket_dir that is too long");
+
+   config.pipeline = PIPELINE_SESSION;
+   ret = pgagroal_validate_configuration(&config, false, true);
+   MCTF_ASSERT_INT_EQ(ret, 0, cleanup, "session pipeline should accept the same unix_socket_dir");
+
+   /* A short directory is fine for the transaction pipeline */
+   memset(config.unix_socket_dir, 0, MISC_LENGTH);
+   memcpy(config.unix_socket_dir, "/tmp", 4);
+
+   config.pipeline = PIPELINE_TRANSACTION;
+   ret = pgagroal_validate_configuration(&config, false, true);
+   MCTF_ASSERT_INT_EQ(ret, 0, cleanup, "transaction pipeline should accept a short unix_socket_dir");
+
+cleanup:
+   if (created)
+   {
+      rmdir(dir);
+   }
    MCTF_FINISH();
 }
 

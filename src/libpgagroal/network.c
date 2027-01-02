@@ -161,9 +161,10 @@ int
 pgagroal_bind_unix_socket(const char* directory, const char* file, int* fd)
 {
    int status;
-   char buf[107];
+   int length;
    struct stat st = {0};
    struct sockaddr_un addr;
+   char buf[sizeof(addr.sun_path)];
    struct main_configuration* config;
 
    config = (struct main_configuration*)shmem;
@@ -196,7 +197,14 @@ pgagroal_bind_unix_socket(const char* directory, const char* file, int* fd)
    }
 
    memset(&buf, 0, sizeof(buf));
-   pgagroal_snprintf(&buf[0], sizeof(buf), "%s", directory);
+   length = pgagroal_snprintf(&buf[0], sizeof(buf), "%s", directory);
+
+   if (length < 0 || (size_t)length >= sizeof(buf))
+   {
+      pgagroal_log_error("pgagroal_bind_unix_socket: path too long: %s", directory);
+      errno = 0;
+      goto error;
+   }
 
    if (stat(&buf[0], &st) == -1)
    {
@@ -211,14 +219,21 @@ pgagroal_bind_unix_socket(const char* directory, const char* file, int* fd)
 
    if (!pgagroal_ends_with(&buf[0], "/"))
    {
-      pgagroal_snprintf(&buf[0], sizeof(buf), "%s/%s.%d", directory, file, config->common.port);
+      length = pgagroal_snprintf(&buf[0], sizeof(buf), "%s/%s.%d", directory, file, config->common.port);
    }
    else
    {
-      pgagroal_snprintf(&buf[0], sizeof(buf), "%s%s.%d", directory, file, config->common.port);
+      length = pgagroal_snprintf(&buf[0], sizeof(buf), "%s%s.%d", directory, file, config->common.port);
    }
 
-   strncpy(addr.sun_path, &buf[0], sizeof(addr.sun_path) - 1);
+   if (length < 0 || (size_t)length >= sizeof(buf))
+   {
+      pgagroal_log_error("pgagroal_bind_unix_socket: path too long: %s/%s.%d", directory, file, config->common.port);
+      errno = 0;
+      goto error;
+   }
+
+   memcpy(addr.sun_path, &buf[0], (size_t)length + 1);
    unlink(&buf[0]);
 
    if (bind(*fd, (struct sockaddr*)&addr, sizeof(addr)) == -1)
@@ -393,9 +408,9 @@ error:
 int
 pgagroal_connect_unix_socket(const char* directory, const char* file, int* fd)
 {
-   char buf[107];
+   int length;
    struct sockaddr_un addr;
-
+   char buf[sizeof(addr.sun_path)];
    struct main_configuration* config;
 
    config = (struct main_configuration*)shmem;
@@ -411,9 +426,18 @@ pgagroal_connect_unix_socket(const char* directory, const char* file, int* fd)
    addr.sun_family = AF_UNIX;
 
    memset(&buf, 0, sizeof(buf));
-   pgagroal_snprintf(&buf[0], sizeof(buf), "%s/%s.%d", directory, file, config->common.port);
+   length = pgagroal_snprintf(&buf[0], sizeof(buf), "%s/%s.%d", directory, file, config->common.port);
 
-   strncpy(addr.sun_path, &buf[0], sizeof(addr.sun_path) - 1);
+   if (length < 0 || (size_t)length >= sizeof(buf))
+   {
+      pgagroal_log_error("pgagroal_connect_unix_socket: path too long: %s/%s.%d", directory, file, config->common.port);
+      pgagroal_disconnect(*fd);
+      errno = 0;
+      *fd = -1;
+      return 1;
+   }
+
+   memcpy(addr.sun_path, &buf[0], (size_t)length + 1);
 
    if (connect(*fd, (struct sockaddr*)&addr, sizeof(addr)) == -1)
    {
