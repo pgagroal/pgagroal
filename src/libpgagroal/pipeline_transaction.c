@@ -269,7 +269,7 @@ transaction_client(struct io_watcher* watcher)
    if (slot == -1)
    {
       pgagroal_tracking_event_basic(TRACKER_TX_GET_CONNECTION, &username[0], &database[0]);
-      if (pgagroal_get_connection(&username[0], &database[0], true, true, &slot, &s_ssl))
+      if (pgagroal_get_connection(&username[0], &database[0], true, true, true, &slot, &s_ssl))
       {
          pgagroal_write_pool_full(wi->client_ssl, wi->client_fd);
          goto get_error;
