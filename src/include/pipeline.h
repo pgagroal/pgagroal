@@ -82,6 +82,31 @@ struct pipeline session_pipeline(void);
  */
 struct pipeline transaction_pipeline(void);
 
+/**
+ * Reset the in-flight ReadyForQuery state for the transaction pipeline
+ */
+void pgagroal_transaction_pipeline_rfq_reset(void);
+
+/**
+ * Track an outgoing frontend message that affects ReadyForQuery / COPY IN state
+ * @param kind The PostgreSQL frontend message kind byte
+ */
+void pgagroal_transaction_pipeline_client_msg(char kind);
+
+/**
+ * Track an incoming backend message for ReadyForQuery / COPY IN state
+ * @param kind The PostgreSQL backend message kind byte
+ */
+void pgagroal_transaction_pipeline_server_msg(char kind);
+
+/**
+ * Check whether the transaction pipeline may return the backend connection
+ * @param saw_rfq Whether a ReadyForQuery was observed in the current chunk
+ * @param in_tx Whether the backend is currently inside a transaction
+ * @return True if no transaction is active and no ReadyForQuery is pending
+ */
+bool pgagroal_transaction_pipeline_can_return(bool saw_rfq, bool in_tx);
+
 #ifdef __cplusplus
 }
 #endif
