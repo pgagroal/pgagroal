@@ -1652,6 +1652,9 @@ accept_main_cb(struct io_watcher* watcher)
 
       pgagroal_event_loop_fork();
       shutdown_ports(false);
+      /* Don't keep main's transfer socket open: after main stops, a connect
+       * to it would block on its full queue instead of failing */
+      pgagroal_disconnect(unix_transfer_socket);
       /* We are leaving the socket descriptor valid such that the client won't reuse it */
       pgagroal_worker(client_fd, addr, ai->argv);
    }

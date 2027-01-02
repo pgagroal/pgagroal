@@ -67,10 +67,11 @@ pgagroal_connection_get(int* client_fd)
    *client_fd = -1;
 
    /* macOS refuses the connect while main's listen backlog is full, where
-    * Linux waits, so retry for up to 5 seconds before giving up */
+    * Linux waits, so retry for up to 5 seconds before giving up. Don't
+    * retry once main is shutting down, it will not accept any more */
    while (pgagroal_connect_unix_socket(config->unix_socket_dir, TRANSFER_UDS, &fd))
    {
-      if (waited >= 5000000000L)
+      if (!config->keep_running || waited >= 5000000000L)
       {
          pgagroal_log_warn("pgagroal_management_transfer_connection: get connect: %d", fd);
          errno = 0;
