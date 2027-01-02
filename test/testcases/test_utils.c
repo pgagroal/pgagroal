@@ -28,10 +28,14 @@
  */
 #include <pgagroal.h>
 #include <bzip2_compression.h>
+#include <configuration.h>
 #include <gzip_compression.h>
+#include <logging.h>
 #include <lz4_compression.h>
 #include <management.h>
 #include <mctf.h>
+#include <shmem.h>
+#include <tracker.h>
 #include <utf8.h>
 #include <message.h>
 #include <utils.h>
@@ -40,6 +44,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -673,5 +678,99 @@ MCTF_TEST(test_utils_remove_all_whitespace)
 cleanup:
    free(empty_input);
    free(out);
+   MCTF_FINISH();
+}
+
+MCTF_TEST(test_tracker_event_slot_bounds)
+{
+   char log_path[] = "/tmp/pgagroal_tracker_slot_XXXXXX";
+   int log_fd = -1;
+   bool unlink_log = false;
+   struct main_configuration* cfg = NULL;
+   pid_t pid = -1;
+   int status = 0;
+   FILE* lf = NULL;
+   char buf[4096];
+   size_t n = 0;
+
+   log_fd = mkstemp(log_path);
+   MCTF_ASSERT(log_fd != -1, cleanup, "mkstemp log_path failed");
+   close(log_fd);
+   log_fd = -1;
+   unlink_log = true;
+
+   cfg = calloc(1, sizeof(struct main_configuration) + 2 * sizeof(struct connection));
+   MCTF_ASSERT_PTR_NONNULL(cfg, cleanup, "calloc main_configuration failed");
+   pgagroal_init_configuration(cfg);
+   cfg->max_connections = 2;
+   cfg->tracker = true;
+   cfg->common.log_type = PGAGROAL_LOGGING_TYPE_FILE;
+   cfg->common.log_level = PGAGROAL_LOGGING_LEVEL_INFO;
+   snprintf(cfg->common.log_path, sizeof(cfg->common.log_path), "%s", log_path);
+   /* Populate fields adjacent to states[0] and connections[0] so OOB slot=-1 reads would leak into output */
+   cfg->number_of_admins = 42;
+   memset(&cfg->superuser, 0x11, sizeof(cfg->superuser));
+
+   atomic_store(&cfg->states[0], STATE_IN_USE);
+   snprintf(cfg->connections[0].username, sizeof(cfg->connections[0].username), "alice");
+   snprintf(cfg->connections[0].database, sizeof(cfg->connections[0].database), "mydb");
+   snprintf(cfg->connections[0].appname, sizeof(cfg->connections[0].appname), "myapp");
+   cfg->connections[0].new = true;
+   cfg->connections[0].server = 2;
+   cfg->connections[0].tx_mode = true;
+   cfg->connections[0].has_security = 3;
+   cfg->connections[0].limit_rule = 4;
+   cfg->connections[0].fd = 5;
+
+   pid = fork();
+   MCTF_ASSERT(pid >= 0, cleanup, "fork failed");
+
+   if (pid == 0)
+   {
+      pgagroal_stop_logging();
+      shmem = cfg;
+      if (pgagroal_start_logging())
+      {
+         _exit(1);
+      }
+      pgagroal_tracking_event_slot(TRACKER_TX_RETURN_CONNECTION_STOP, -1);
+      pgagroal_tracking_event_slot(TRACKER_TX_RETURN_CONNECTION_STOP, cfg->max_connections);
+      pgagroal_tracking_event_slot(TRACKER_TX_RETURN_CONNECTION_STOP, 0);
+      pgagroal_stop_logging();
+      free(cfg);
+      _exit(0);
+   }
+
+   MCTF_ASSERT(waitpid(pid, &status, 0) == pid, cleanup, "waitpid failed");
+   MCTF_ASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0, cleanup, "child crashed or exited non-zero");
+
+   lf = fopen(log_path, "r");
+   MCTF_ASSERT_PTR_NONNULL(lf, cleanup, "fopen log_path failed");
+   n = fread(buf, 1, sizeof(buf) - 1, lf);
+   fclose(lf);
+   lf = NULL;
+   buf[n] = '\0';
+
+   MCTF_ASSERT_PTR_NONNULL(strstr(buf, "|-1|-3|"), cleanup, "slot -1 should emit sentinel state -3, got: %s", buf);
+   MCTF_ASSERT_PTR_NONNULL(strstr(buf, "|2|-3|"), cleanup, "out-of-bounds slot should emit sentinel state -3, got: %s", buf);
+   MCTF_ASSERT_PTR_NONNULL(strstr(buf, "||||-1|-1|-1|-3|-1|-1|"), cleanup,
+                           "out-of-bounds slots should emit sentinel connection fields, got: %s", buf);
+   MCTF_ASSERT_PTR_NONNULL(strstr(buf, "|alice|mydb|myapp|1|2|1|3|4|5|"), cleanup,
+                           "valid slot 0 should emit connection fields, got: %s", buf);
+
+cleanup:
+   if (lf != NULL)
+   {
+      fclose(lf);
+   }
+   if (log_fd != -1)
+   {
+      close(log_fd);
+   }
+   if (unlink_log)
+   {
+      unlink(log_path);
+   }
+   free(cfg);
    MCTF_FINISH();
 }

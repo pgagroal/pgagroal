@@ -97,45 +97,53 @@ pgagroal_tracking_event_slot(int id, int slot)
 
    config = (struct main_configuration*)shmem;
 
-   if (config->tracker)
+   if (config != NULL && config->tracker)
    {
-      char* username = NULL;
-      char* database = NULL;
-      char* appname = NULL;
+      int state = -3;
+      char* username = "";
+      char* database = "";
+      char* appname = "";
+      int is_new = -1;
+      int server = -1;
+      int tx_mode = -1;
+      int has_security = -3;
+      int limit_rule = -1;
+      int fd = -1;
       struct timeval t;
       long long milliseconds;
 
       gettimeofday(&t, NULL);
       milliseconds = t.tv_sec * 1000 + t.tv_usec / 1000;
 
-      if (slot != -1)
+      if (slot >= 0 && slot < config->max_connections)
       {
+         state = atomic_load(&config->states[slot]);
          username = &config->connections[slot].username[0];
          database = &config->connections[slot].database[0];
          appname = &config->connections[slot].appname[0];
-      }
-      else
-      {
-         username = "";
-         database = "";
-         appname = "";
+         is_new = config->connections[slot].new;
+         server = config->connections[slot].server;
+         tx_mode = config->connections[slot].tx_mode;
+         has_security = config->connections[slot].has_security;
+         limit_rule = config->connections[slot].limit_rule;
+         fd = config->connections[slot].fd;
       }
 
       pgagroal_log_info("PGAGROAL|%d|%d|%d|%lld|%d|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%d|",
                         id,
                         slot,
-                        atomic_load(&config->states[slot]),
+                        state,
                         milliseconds,
                         getpid(),
                         username,
                         database,
                         appname,
-                        config->connections[slot].new,
-                        config->connections[slot].server,
-                        config->connections[slot].tx_mode,
-                        config->connections[slot].has_security,
-                        config->connections[slot].limit_rule,
-                        config->connections[slot].fd,
+                        is_new,
+                        server,
+                        tx_mode,
+                        has_security,
+                        limit_rule,
+                        fd,
                         atomic_load(&config->active_connections),
                         count_connections());
    }
