@@ -27,6 +27,7 @@
  */
 
 #include <pgagroal.h>
+#include <pipeline.h>
 
 #include <tsclient.h>
 #include <mctf.h>
@@ -50,6 +51,34 @@ MCTF_TEST(test_pgagroal_cli_transaction_client_connected)
    rc = pgagroal_tsclient_cli_during_hold(user, database, "status", 3);
    MCTF_ASSERT(rc == 0, cleanup,
                "pgagroal-cli failed while a client was connected (transaction-mode #946 regression)");
+cleanup:
+   MCTF_FINISH();
+}
+
+/*
+ * Regression test for issue #1205: in pipeline = transaction, killing a backend
+ * made main push its closed descriptor to the workers. The worker of the oldest
+ * connected client waited for it forever, so that client got no more answers.
+ *
+ * The test keeps one client connected, kills the idle backends with
+ * `pgagroal-cli flush all`, and the client's next query must answer. Session and
+ * performance are skipped, since there the flush ends the client's session.
+ */
+MCTF_TEST(test_pgagroal_cli_transaction_query_after_flush)
+{
+   int rc = 0;
+   struct main_configuration* config = NULL;
+
+   config = (struct main_configuration*)shmem;
+
+   if (config->pipeline != PIPELINE_TRANSACTION)
+   {
+      MCTF_SKIP("only for pipeline = transaction");
+   }
+
+   rc = pgagroal_tsclient_cli_between_queries(user, database, "flush all");
+   MCTF_ASSERT(rc == 0, cleanup,
+               "connected client got no answer after a flush (transaction-mode #1205 regression)");
 cleanup:
    MCTF_FINISH();
 }
