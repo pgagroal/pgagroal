@@ -1137,7 +1137,7 @@ read_superuser_path:
       }
 
       /* We are a daemon now */
-      umask(0);
+      umask(S_IWGRP | S_IRWXO);
       sid = setsid();
 
       if (sid < 0)
