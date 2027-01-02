@@ -373,6 +373,45 @@ cleanup:
    MCTF_FINISH();
 }
 
+MCTF_TEST(test_value_compare_signed_int_ordering)
+{
+   struct value* neg = NULL;
+   struct value* pos = NULL;
+   struct value* min64 = NULL;
+   struct value* max64 = NULL;
+   enum value_type types[4] = {ValueInt8, ValueInt16, ValueInt32, ValueInt64};
+   uintptr_t neg_vals[4] = {
+      (uintptr_t)(int8_t)-1,
+      (uintptr_t)(int16_t)-1,
+      (uintptr_t)(int32_t)-1,
+      (uintptr_t)(int64_t)-1};
+
+   for (int i = 0; i < 4; i++)
+   {
+      MCTF_ASSERT_INT_EQ(pgagroal_value_create(types[i], neg_vals[i], &neg), 0, cleanup, "create neg failed");
+      MCTF_ASSERT_INT_EQ(pgagroal_value_create(types[i], (uintptr_t)1, &pos), 0, cleanup, "create pos failed");
+      MCTF_ASSERT(pgagroal_value_compare(neg, pos) < 0, cleanup, "-1 < 1 should be negative");
+      MCTF_ASSERT(pgagroal_value_compare(pos, neg) > 0, cleanup, "1 > -1 should be positive");
+      MCTF_ASSERT_INT_EQ(pgagroal_value_compare(neg, neg), 0, cleanup, "-1 == -1 should be 0");
+      pgagroal_value_destroy(neg);
+      pgagroal_value_destroy(pos);
+      neg = NULL;
+      pos = NULL;
+   }
+
+   MCTF_ASSERT_INT_EQ(pgagroal_value_create(ValueInt64, (uintptr_t)INT64_MIN, &min64), 0, cleanup, "create INT64_MIN failed");
+   MCTF_ASSERT_INT_EQ(pgagroal_value_create(ValueInt64, (uintptr_t)INT64_MAX, &max64), 0, cleanup, "create INT64_MAX failed");
+   MCTF_ASSERT(pgagroal_value_compare(min64, max64) < 0, cleanup, "INT64_MIN < INT64_MAX should be negative");
+   MCTF_ASSERT(pgagroal_value_compare(max64, min64) > 0, cleanup, "INT64_MAX > INT64_MIN should be positive");
+
+cleanup:
+   pgagroal_value_destroy(neg);
+   pgagroal_value_destroy(pos);
+   pgagroal_value_destroy(min64);
+   pgagroal_value_destroy(max64);
+   MCTF_FINISH();
+}
+
 static void
 test_obj_create(int idx, struct deque_test_obj** obj)
 {

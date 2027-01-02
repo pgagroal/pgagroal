@@ -672,6 +672,30 @@ pgagroal_value_compare(struct value* a, struct value* b)
          }
          return 0;
       }
+      case ValueInt8:
+      {
+         int8_t val_a = (int8_t)a->data;
+         int8_t val_b = (int8_t)b->data;
+         return (val_a > val_b) - (val_a < val_b);
+      }
+      case ValueInt16:
+      {
+         int16_t val_a = (int16_t)a->data;
+         int16_t val_b = (int16_t)b->data;
+         return (val_a > val_b) - (val_a < val_b);
+      }
+      case ValueInt32:
+      {
+         int32_t val_a = (int32_t)a->data;
+         int32_t val_b = (int32_t)b->data;
+         return (val_a > val_b) - (val_a < val_b);
+      }
+      case ValueInt64:
+      {
+         int64_t val_a = (int64_t)a->data;
+         int64_t val_b = (int64_t)b->data;
+         return (val_a > val_b) - (val_a < val_b);
+      }
       case ValueDouble:
       {
          double val_a = pgagroal_value_to_double(a->data);
