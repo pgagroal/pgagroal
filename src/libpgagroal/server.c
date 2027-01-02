@@ -126,7 +126,7 @@ determine_loser(int i, int j)
    }
 
    /* Rule 3: Keep the lower index (first in config order) */
-   return i < j ? i : j;
+   return i < j ? j : i;
 }
 
 /**

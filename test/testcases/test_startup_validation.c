@@ -425,8 +425,8 @@ MCTF_TEST(test_runtime_validation_duplicate_system_identifier_primary_off_off)
 
    MCTF_ASSERT_INT_EQ(ret, 0, cleanup,
                       "check_server_identifiers should not fail during reload when duplicate non-primary servers share identifier");
-   MCTF_ASSERT(config->servers[0].valid != config->servers[1].valid, cleanup,
-               "One and only one of the duplicate servers should be marked as invalid");
+   MCTF_ASSERT(config->servers[0].valid && !config->servers[1].valid, cleanup,
+               "First duplicate server in config order should remain valid and the second should be marked invalid");
 
 cleanup:
    /* Restore original config */

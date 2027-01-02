@@ -3414,6 +3414,8 @@ reload_configuration(bool* restart)
 
    if (!*restart)
    {
+      pgagroal_check_server_identifiers(false);
+
       refresh_periodic_watchers();
 
       if (health_check_changed)
