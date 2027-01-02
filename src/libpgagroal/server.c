@@ -708,7 +708,7 @@ pgagroal_server_get_connectivity_info(int server, char** status, char** primary,
 
    *status = "Running";
 
-   if (pgagroal_read_query_first_column_text(fd, recovery_value, sizeof(recovery_value)))
+   if (pgagroal_read_query_first_column_text(fd, recovery_value, sizeof(recovery_value), MAX(1, (int)pgagroal_time_convert(config->health_check_timeout, FORMAT_TIME_S))))
    {
       (void)pgagroal_write_terminate(NULL, fd);
       pgagroal_disconnect(fd);
@@ -737,7 +737,7 @@ pgagroal_server_get_connectivity_info(int server, char** status, char** primary,
       return 0;
    }
 
-   if (pgagroal_read_query_first_column_text(fd, behind_value, sizeof(behind_value)))
+   if (pgagroal_read_query_first_column_text(fd, behind_value, sizeof(behind_value), MAX(1, (int)pgagroal_time_convert(config->health_check_timeout, FORMAT_TIME_S))))
    {
       *behind_bytes = -1;
    }
@@ -813,7 +813,7 @@ pgagroal_server_get_wal_receiver_status(int server,
       goto error;
    }
 
-   if (pgagroal_read_query_multiple_columns_text(fd, 4, cols, sizes))
+   if (pgagroal_read_query_multiple_columns_text(fd, 4, cols, sizes, MAX(1, (int)pgagroal_time_convert(config->health_check_timeout, FORMAT_TIME_S))))
    {
       pgagroal_log_debug("Failed to read WAL receiver status columns for server %d", server);
       goto error;

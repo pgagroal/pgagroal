@@ -57,7 +57,7 @@ pgagroal_queries_wal_receiver_status(void)
 }
 
 int
-pgagroal_read_query_multiple_columns_text(int fd, int expected_cols, char** values, size_t* value_sizes)
+pgagroal_read_query_multiple_columns_text(int fd, int expected_cols, char** values, size_t* value_sizes, int timeout)
 {
    int status;
    int offset = 0;
@@ -83,7 +83,7 @@ pgagroal_read_query_multiple_columns_text(int fd, int expected_cols, char** valu
 
    while (true)
    {
-      status = pgagroal_read_timeout_message(NULL, fd, 5, &msg);
+      status = pgagroal_read_timeout_message(NULL, fd, timeout, &msg);
       if (status != MESSAGE_STATUS_OK || msg == NULL)
       {
          goto error;
@@ -178,7 +178,7 @@ error:
    return 1;
 }
 int
-pgagroal_read_query_first_column_text(int fd, char* value, size_t value_size)
+pgagroal_read_query_first_column_text(int fd, char* value, size_t value_size, int timeout)
 {
    int status;
    int offset = 0;
@@ -194,7 +194,7 @@ pgagroal_read_query_first_column_text(int fd, char* value, size_t value_size)
 
    while (true)
    {
-      status = pgagroal_read_timeout_message(NULL, fd, 5, &msg);
+      status = pgagroal_read_timeout_message(NULL, fd, timeout, &msg);
       if (status != MESSAGE_STATUS_OK || msg == NULL)
       {
          goto error;
